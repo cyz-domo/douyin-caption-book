@@ -31,6 +31,7 @@ function showAdminShell() {
   document.getElementById("loginGate").classList.add("hidden");
   document.getElementById("adminShell").classList.remove("hidden");
   refreshDouyinAuth();
+  refreshApiTokenStatus();
 }
 
 async function checkAdminSession() {
@@ -77,7 +78,7 @@ function switchAdminTab(tab) {
   });
   if (tab === "works") loadWorks();
   if (tab === "articles") loadAdminArticles();
-  if (tab === "security") refreshDouyinAuth();
+  if (tab === "security") { refreshDouyinAuth(); refreshApiTokenStatus(); }
 }
 
 function showImportStatus(msg, type = "info") {
@@ -439,6 +440,30 @@ async function importDouyinStateFile() {
   }
 }
 
+async function refreshApiTokenStatus() {
+  try {
+    const data = await api("/api/admin/token");
+    const badge = document.getElementById("apiTokenBadge");
+    badge.textContent = data.configured ? "已启用" : "未配置";
+    badge.style.color = data.configured ? "#1e7e34" : "#78716a";
+  } catch {}
+}
+
+async function generateApiToken() {
+  const data = await api("/api/admin/token", { method: "POST" });
+  const box = document.getElementById("apiTokenDisplay");
+  box.innerHTML = `<strong>请立即复制保存（仅显示一次）：</strong><br/><code>${escapeHtml(data.token)}</code>`;
+  box.classList.remove("hidden");
+  await refreshApiTokenStatus();
+}
+
+async function revokeApiToken() {
+  if (!confirm("确定吊销当前 API Token 吗？")) return;
+  await api("/api/admin/token", { method: "DELETE" });
+  document.getElementById("apiTokenDisplay").classList.add("hidden");
+  await refreshApiTokenStatus();
+}
+
 async function importDouyinCookie() {
   const cookie = document.getElementById("cookieInput").value.trim();
   const statusEl = document.getElementById("secStatus");
@@ -457,6 +482,30 @@ async function importDouyinCookie() {
     statusEl.className = "status-banner error";
     statusEl.classList.remove("hidden");
   }
+}
+
+async function refreshApiTokenStatus() {
+  try {
+    const data = await api("/api/admin/token");
+    const badge = document.getElementById("apiTokenBadge");
+    badge.textContent = data.configured ? "已启用" : "未配置";
+    badge.style.color = data.configured ? "#1e7e34" : "#78716a";
+  } catch {}
+}
+
+async function generateApiToken() {
+  const data = await api("/api/admin/token", { method: "POST" });
+  const box = document.getElementById("apiTokenDisplay");
+  box.innerHTML = `<strong>请立即复制保存（仅显示一次）：</strong><br/><code>${escapeHtml(data.token)}</code>`;
+  box.classList.remove("hidden");
+  await refreshApiTokenStatus();
+}
+
+async function revokeApiToken() {
+  if (!confirm("确定吊销当前 API Token 吗？")) return;
+  await api("/api/admin/token", { method: "DELETE" });
+  document.getElementById("apiTokenDisplay").classList.add("hidden");
+  await refreshApiTokenStatus();
 }
 
 async function changeAdminPassword() {
@@ -478,6 +527,30 @@ async function changeAdminPassword() {
     statusEl.className = "status-banner error";
     statusEl.classList.remove("hidden");
   }
+}
+
+async function refreshApiTokenStatus() {
+  try {
+    const data = await api("/api/admin/token");
+    const badge = document.getElementById("apiTokenBadge");
+    badge.textContent = data.configured ? "已启用" : "未配置";
+    badge.style.color = data.configured ? "#1e7e34" : "#78716a";
+  } catch {}
+}
+
+async function generateApiToken() {
+  const data = await api("/api/admin/token", { method: "POST" });
+  const box = document.getElementById("apiTokenDisplay");
+  box.innerHTML = `<strong>请立即复制保存（仅显示一次）：</strong><br/><code>${escapeHtml(data.token)}</code>`;
+  box.classList.remove("hidden");
+  await refreshApiTokenStatus();
+}
+
+async function revokeApiToken() {
+  if (!confirm("确定吊销当前 API Token 吗？")) return;
+  await api("/api/admin/token", { method: "DELETE" });
+  document.getElementById("apiTokenDisplay").classList.add("hidden");
+  await refreshApiTokenStatus();
 }
 
 function escapeHtml(str) {

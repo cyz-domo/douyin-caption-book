@@ -210,6 +210,22 @@ def api_admin_change_password(
     return {"updated": True}
 
 
+@app.get("/api/admin/token")
+def api_get_token_status(_admin: str = Depends(security.require_admin)) -> dict[str, bool]:
+    return {"configured": security.has_api_token()}
+
+
+@app.post("/api/admin/token")
+def api_generate_token(_admin: str = Depends(security.require_admin)) -> dict[str, str]:
+    return {"token": security.generate_api_token()}
+
+
+@app.delete("/api/admin/token")
+def api_revoke_token(_admin: str = Depends(security.require_admin)) -> dict[str, bool]:
+    security.revoke_api_token()
+    return {"configured": False}
+
+
 # ---------- Protected Backstage Routes ----------
 
 @app.get("/api/auth/status")

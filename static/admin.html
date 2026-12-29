@@ -147,6 +147,14 @@
             <label class="field-label">新密码（至少 8 位）</label>
             <input id="newPwd" class="input" type="password" />
             <button class="btn btn-primary btn-block" onclick="changeAdminPassword()">更新管理员密码</button>
+            <hr class="divider" />
+            <h3>远程 AI / CLI API Token</h3>
+            <p class="muted">状态：<strong id="apiTokenBadge">未配置</strong>（供远程 AI 或 <code>dybook-cli --server ...</code> 免 SSH 调用）</p>
+            <div class="options-row">
+              <button class="btn btn-secondary btn-sm" onclick="generateApiToken()">生成 / 重置 Token</button>
+              <button class="btn btn-danger btn-sm" onclick="revokeApiToken()">吊销 Token</button>
+            </div>
+            <div id="apiTokenDisplay" class="status-banner success hidden" style="word-break:break-all;"></div>
             <div id="secStatus" class="status-banner hidden"></div>
           </div>
         </div>

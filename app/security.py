@@ -10,9 +10,9 @@ from collections import defaultdict
 from typing import Any
 from urllib.parse import urlparse
 
-from fastapi import Cookie, HTTPException, Request
+from fastapi import Cookie, Header, HTTPException, Request
 
-from app.config import ADMIN_AUTH_PATH, SECRET_KEY_PATH
+from app.config import ADMIN_AUTH_PATH, API_TOKEN_PATH, SECRET_KEY_PATH
 
 SESSION_COOKIE_NAME = "dybook_admin_session"
 SESSION_TTL_SECONDS = 60 * 60 * 24 * 7  # 7 days
@@ -151,8 +151,48 @@ def verify_session_token(token: str | None) -> str | None:
     return username
 
 
-def require_admin(dybook_admin_session: str | None = Cookie(default=None)) -> str:
-    """FastAPI dependency enforcing an authenticated admin session."""
+def generate_api_token() -> str:
+    """Create (or rotate) a bearer API token for remote AI/CLI access."""
+    token = "dybook_" + secrets.token_hex(24)
+    digest = hashlib.sha256(token.encode("utf-8")).hexdigest()
+    API_TOKEN_PATH.write_text(
+        json.dumps({"token_hash": digest, "created_at": int(time.time())}, indent=2),
+        encoding="utf-8",
+    )
+    return token
+
+
+def has_api_token() -> bool:
+    return API_TOKEN_PATH.is_file()
+
+
+def revoke_api_token() -> None:
+    if API_TOKEN_PATH.is_file():
+        API_TOKEN_PATH.unlink()
+
+
+def verify_api_token(token: str | None) -> bool:
+    if not token or not API_TOKEN_PATH.is_file():
+        return False
+    try:
+        data = json.loads(API_TOKEN_PATH.read_text(encoding="utf-8"))
+        expected = data.get("token_hash", "")
+        candidate = hashlib.sha256(token.strip().encode("utf-8")).hexdigest()
+        return bool(expected) and hmac.compare_digest(candidate, expected)
+    except Exception:
+        return False
+
+
+def require_admin(
+    dybook_admin_session: str | None = Cookie(default=None),
+    authorization: str | None = Header(default=None),
+) -> str:
+    """FastAPI dependency enforcing an authenticated admin cookie or Bearer API token."""
+    if authorization and authorization.lower().startswith("bearer "):
+        bearer = authorization[7:].strip()
+        if verify_api_token(bearer):
+            return "api-token"
+        raise HTTPException(status_code=401, detail="API Token 无效或已吊销")
     username = verify_session_token(dybook_admin_session)
     if not username:
         raise HTTPException(status_code=401, detail="请先登录后台管理系统")

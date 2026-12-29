@@ -373,3 +373,33 @@ body.theme-dark .btn-outline, body.theme-dark .input, body.theme-dark .textarea,
 .login-footer { margin-top: 16px; text-align: center; font-size: 0.88rem; }
 .login-footer a { color: var(--muted); text-decoration: none; }
 .login-footer a:hover { color: var(--accent); }
+
+/* Mobile responsiveness */
+@media (max-width: 780px) {
+  .topbar-inner { padding: 10px 14px; gap: 10px; }
+  .brand-sub { display: none; }
+  .nav-tabs { width: 100%; overflow-x: auto; padding-bottom: 2px; }
+  .nav-btn { white-space: nowrap; padding: 6px 12px; font-size: 0.86rem; }
+  .topbar-right { width: 100%; justify-content: space-between; }
+  .mini-player { flex: 1; min-width: 0; }
+  .player-meta { max-width: 120px; }
+  #playerVolume { display: none; }
+
+  .container { margin: 16px auto 48px; padding: 0 12px; }
+  .section-head { flex-direction: column; align-items: stretch; gap: 12px; }
+  .search-input, .toolbar { width: 100%; }
+  .toolbar .select { flex: 1; }
+  .import-grid { grid-template-columns: 1fr; }
+  .panel-card { padding: 18px 16px; }
+
+  .work-row { flex-direction: column; align-items: flex-start; gap: 10px; }
+  .work-thumb { width: 100%; height: 150px; }
+  .row-actions { width: 100%; }
+
+  .reader-topbar { flex-direction: column; align-items: stretch; }
+  .reader-actions { justify-content: space-between; }
+  .reader-title { font-size: 1.45rem; }
+  .reader-paper { padding: 20px 16px; border-radius: 12px; }
+  .music-banner { flex-direction: column; align-items: flex-start; }
+  .modal-card { padding: 18px 16px; }
+}
