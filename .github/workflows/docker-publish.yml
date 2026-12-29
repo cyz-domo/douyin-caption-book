@@ -1,0 +1,160 @@
+name: Build & Push Docker Image
+
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: "可选：指定检出分支或标签（留空则使用上方选择的分支）"
+        required: false
+        default: ""
+        type: string
+      version:
+        description: "版本号标签（如 1.0.0 或 v1.0.0，留空则仅使用 sha / latest 标签）"
+        required: false
+        default: ""
+        type: string
+      push:
+        description: "是否推送镜像到 Docker Hub（取消勾选则仅测试双架构构建）"
+        required: false
+        default: true
+        type: boolean
+      tag_latest:
+        description: "是否同时打 latest 标签"
+        required: false
+        default: true
+        type: boolean
+      image_name:
+        description: "Docker Hub 镜像名（不含用户名）"
+        required: false
+        default: "douyin-caption-book"
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  build-and-push:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref }}
+
+      - name: Prepare image metadata & validate settings
+        id: meta
+        env:
+          DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
+          DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
+          INPUT_PUSH: ${{ inputs.push }}
+          INPUT_VERSION: ${{ inputs.version }}
+          INPUT_TAG_LATEST: ${{ inputs.tag_latest }}
+          INPUT_IMAGE_NAME: ${{ inputs.image_name }}
+        run: |
+          set -euo pipefail
+
+          if [ "$INPUT_PUSH" = "true" ]; then
+            if [ -z "${DOCKERHUB_USERNAME}" ] || [ -z "${DOCKERHUB_TOKEN}" ]; then
+              echo "::error::启用推送时必须在仓库 Settings -> Secrets and variables -> Actions 中配置 DOCKERHUB_USERNAME 和 DOCKERHUB_TOKEN"
+              exit 1
+            fi
+          fi
+
+          IMAGE_NAME="$(echo "${INPUT_IMAGE_NAME}" | xargs)"
+          if [ -z "${IMAGE_NAME}" ]; then
+            IMAGE_NAME="douyin-caption-book"
+          fi
+          if ! [[ "${IMAGE_NAME}" =~ ^[a-z0-9._-]+$ ]]; then
+            echo "::error::镜像名不合法（仅允许小写字母、数字、点、下划线和短横线）: ${IMAGE_NAME}"
+            exit 1
+          fi
+
+          VERSION="$(echo "${INPUT_VERSION}" | xargs)"
+          if [ -n "${VERSION}" ] && ! [[ "${VERSION}" =~ ^[A-Za-z0-9_.-]+$ ]]; then
+            echo "::error::版本号标签不合法（仅允许字母、数字、点、下划线和短横线）: ${VERSION}"
+            exit 1
+          fi
+
+          if [ -n "${DOCKERHUB_USERNAME}" ]; then
+            REPO="${DOCKERHUB_USERNAME}/${IMAGE_NAME}"
+          else
+            REPO="local/${IMAGE_NAME}"
+          fi
+
+          SHORT_SHA="${GITHUB_SHA::7}"
+          TAGS="${REPO}:sha-${SHORT_SHA}"
+          if [ -n "${VERSION}" ]; then
+            TAGS="${TAGS}"$'\n'"${REPO}:${VERSION}"
+          fi
+          if [ "${INPUT_TAG_LATEST}" = "true" ]; then
+            TAGS="${TAGS}"$'\n'"${REPO}:latest"
+          fi
+
+          {
+            echo "repo=${REPO}"
+            echo "short_sha=${SHORT_SHA}"
+            echo "version=${VERSION}"
+            echo "tags<<EOF"
+            echo "${TAGS}"
+            echo "EOF"
+          } >> "$GITHUB_OUTPUT"
+
+          echo "Prepared repo: ${REPO}"
+          echo "Prepared tags:"
+          echo "${TAGS}"
+
+      - name: Set up QEMU
+        uses: docker/setup-qemu-action@v3
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Login to Docker Hub
+        if: ${{ inputs.push }}
+        uses: docker/login-action@v3
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+
+      - name: Build and push multi-arch image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          platforms: linux/amd64,linux/arm64
+          push: ${{ inputs.push }}
+          tags: ${{ steps.meta.outputs.tags }}
+          build-args: |
+            USE_CN_MIRROR=false
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: Write job summary
+        env:
+          INPUT_REF: ${{ inputs.ref }}
+          INPUT_PUSH: ${{ inputs.push }}
+          REPO: ${{ steps.meta.outputs.repo }}
+          TAGS: ${{ steps.meta.outputs.tags }}
+          SHORT_SHA: ${{ steps.meta.outputs.short_sha }}
+          VERSION: ${{ steps.meta.outputs.version }}
+        run: |
+          {
+            echo "### Docker 双架构构建结果"
+            echo ""
+            echo "- **构建引用**：\`${INPUT_REF:-$GITHUB_REF_NAME}\` (\`${SHORT_SHA}\`)"
+            echo "- **目标架构**：\`linux/amd64, linux/arm64\`"
+            echo "- **推送至 Docker Hub**：\`${INPUT_PUSH}\`"
+            echo "- **镜像仓库**：\`${REPO}\`"
+            echo ""
+            echo "#### 镜像标签"
+            echo '```text'
+            echo "${TAGS}"
+            echo '```'
+            if [ "${INPUT_PUSH}" = "true" ]; then
+              PULL_TAG="${VERSION:-latest}"
+              echo ""
+              echo "#### 服务器拉取示例"
+              echo '```bash'
+              echo "docker pull ${REPO}:${PULL_TAG}"
+              echo '```'
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"

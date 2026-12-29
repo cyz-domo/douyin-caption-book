@@ -188,10 +188,43 @@ def update_work(aweme_id: str, payload: dict[str, Any]) -> dict[str, Any] | None
     return get_work(aweme_id)
 
 
+def _all_referenced_media_paths(conn: sqlite3.Connection) -> set[str]:
+    """Collect all /media/ paths currently referenced by any row in works."""
+    refs: set[str] = set()
+    rows = conn.execute("SELECT cover_path, music_path, images_json FROM works").fetchall()
+    for r in rows:
+        if r["cover_path"]:
+            refs.add(r["cover_path"])
+        if r["music_path"]:
+            refs.add(r["music_path"])
+        for img in json.loads(r["images_json"] or "[]"):
+            if img:
+                refs.add(img)
+    return refs
+
+
 def delete_work(aweme_id: str) -> bool:
+    existing = get_work(aweme_id)
+    if not existing:
+        return False
+    candidates = [
+        p
+        for p in [
+            existing.get("cover_path", ""),
+            existing.get("music_path", ""),
+            *(existing.get("images") or []),
+        ]
+        if p
+    ]
     with get_conn() as conn:
         cur = conn.execute("DELETE FROM works WHERE aweme_id = ?", (aweme_id,))
-        return cur.rowcount > 0
+        deleted = cur.rowcount > 0
+        still_referenced = _all_referenced_media_paths(conn) if deleted else set()
+    if deleted and candidates:
+        from app import media
+
+        media.cleanup_unreferenced_media(candidates, still_referenced)
+    return deleted
 
 
 def create_article(
@@ -265,6 +298,32 @@ def list_articles() -> list[dict[str, Any]]:
             """
         ).fetchall()
         return [dict(r) for r in rows]
+
+
+def list_article_chapter_previews() -> dict[int, list[dict[str, Any]]]:
+    """Fetch ordered chapter preview fields grouped by article_id in one query."""
+    grouped: dict[int, list[dict[str, Any]]] = {}
+    with get_conn() as conn:
+        rows = conn.execute(
+            """
+            SELECT
+                c.article_id,
+                c.custom_content,
+                w.raw_desc,
+                w.cover_path,
+                w.images_json,
+                w.music_title,
+                w.music_path
+            FROM article_chapters c
+            JOIN works w ON c.aweme_id = w.aweme_id
+            ORDER BY c.article_id ASC, c.chapter_order ASC, c.id ASC
+            """
+        ).fetchall()
+        for r in rows:
+            item = dict(r)
+            item["images"] = json.loads(item.pop("images_json", "[]") or "[]")
+            grouped.setdefault(item["article_id"], []).append(item)
+    return grouped
 
 
 def get_article(article_id: int) -> dict[str, Any] | None:

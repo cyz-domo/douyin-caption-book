@@ -2,7 +2,9 @@
 
 import base64
 import html
+import json
 import re
+from collections import Counter
 from pathlib import Path
 from typing import Any
 
@@ -178,6 +180,9 @@ def _file_to_data_uri(rel_media_url: str) -> str:
         ".webp": "image/webp",
         ".mp3": "audio/mpeg",
         ".m4a": "audio/mp4",
+        ".mp4": "audio/mp4",
+        ".ogg": "audio/ogg",
+        ".opus": "audio/opus",
     }.get(suffix, "application/octet-stream")
     data = base64.b64encode(fpath.read_bytes()).decode("ascii")
     return f"data:{mime};base64,{data}"
@@ -190,6 +195,11 @@ def export_standalone_html(article: dict[str, Any]) -> str:
     paragraph_indent = bool(article.get("paragraph_indent", False))
     chapters = article.get("chapters", [])
 
+    music_counts = Counter(
+        ch.get("music_path", "") for ch in chapters if ch.get("music_path")
+    )
+    shared_bgm_keys: dict[str, str] = {}
+    shared_bgm_data: dict[str, str] = {}
     chapter_blocks: list[str] = []
     for idx, ch in enumerate(chapters, start=1):
         ch_title = html.escape(format_chapter_title(ch))
@@ -201,18 +211,45 @@ def export_standalone_html(article: dict[str, Any]) -> str:
         cover_uri = _file_to_data_uri(cover_src)
         cover_html = f'<img class="cover" src="{cover_uri}" alt="封面" />' if cover_uri else ""
 
-        music_uri = _file_to_data_uri(ch.get("music_path", ""))
+        music_path = ch.get("music_path", "")
         music_label = html.escape(ch.get("music_title") or "原声背景音乐")
-        audio_html = (
-            f'<div class="audio-box"><span>🎵 {music_label}</span>'
-            f'<audio controls preload="none" src="{music_uri}"></audio></div>'
-            if music_uri
-            else ""
-        )
+        if music_path and music_counts[music_path] >= 2:
+            key = shared_bgm_keys.get(music_path)
+            if key is None:
+                uri = _file_to_data_uri(music_path)
+                if uri:
+                    key = f"m{len(shared_bgm_keys)}"
+                    shared_bgm_keys[music_path] = key
+                    shared_bgm_data[key] = uri
+            audio_html = (
+                f'<div class="audio-box"><span>🎵 {music_label}</span>'
+                f'<audio controls preload="none" data-bgm-key="{key}"></audio></div>'
+                if key is not None
+                else ""
+            )
+        else:
+            music_uri = _file_to_data_uri(music_path)
+            audio_html = (
+                f'<div class="audio-box"><span>🎵 {music_label}</span>'
+                f'<audio controls preload="none" src="{music_uri}"></audio></div>'
+                if music_uri
+                else ""
+            )
 
         heading = f"<h2>{idx}. {ch_title}</h2>" if len(chapters) > 1 else ""
         chapter_blocks.append(
             f'<section class="chapter">{heading}{audio_html}{cover_html}<div class="prose">{paragraphs}</div></section>'
+        )
+
+    shared_bgm_script = ""
+    if shared_bgm_data:
+        safe_json = json.dumps(shared_bgm_data).replace("</", "<\\/")
+        shared_bgm_script = (
+            f"\n<script>\n"
+            f"(function(){{const bgm={safe_json};"
+            f"document.querySelectorAll('audio[data-bgm-key]').forEach(function(el){{"
+            f"const u=bgm[el.dataset.bgmKey];if(u)el.src=u;}});}})();\n"
+            f"</script>"
         )
 
     title = html.escape(article["title"])
@@ -244,6 +281,6 @@ def export_standalone_html(article: dict[str, Any]) -> str:
   <h1>{title}</h1>
   <div class="meta">{f"作者：{author}" if author else ""}{f" · {subtitle}" if subtitle else ""}</div>
   {"".join(chapter_blocks)}
-</main>
+</main>{shared_bgm_script}
 </body>
 </html>"""

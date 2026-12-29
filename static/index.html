@@ -1,103 +1,316 @@
 <!DOCTYPE html>
-<html lang="zh-CN">
+<html lang="zh-CN" class="theme-paper">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>抖音简介书 · 在线阅读</title>
-  <link rel="stylesheet" href="/static/style.css" />
+  <meta name="color-scheme" content="light dark" />
+  <title>抖音简介书</title>
+  <link rel="stylesheet" href="/static/reader.css" />
 </head>
 <body class="theme-paper">
-  <header class="topbar">
+  <!-- Inline SVG Icon Sprite -->
+  <svg class="svg-sprite" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
+    <symbol id="ic-book" viewBox="0 0 24 24">
+      <path d="M4 19.5v-15A2.5 2.5 0 0 1 6.5 2H20v20H6.5a2.5 2.5 0 0 1 0-5H20" />
+    </symbol>
+    <symbol id="ic-search" viewBox="0 0 24 24">
+      <circle cx="11" cy="11" r="7" />
+      <path d="m20 20-3.5-3.5" />
+    </symbol>
+    <symbol id="ic-x" viewBox="0 0 24 24">
+      <path d="M18 6 6 18M6 6l12 12" />
+    </symbol>
+    <symbol id="ic-settings" viewBox="0 0 24 24">
+      <circle cx="12" cy="12" r="3" />
+      <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1Z" />
+    </symbol>
+    <symbol id="ic-play" viewBox="0 0 24 24">
+      <polygon points="7 4 20 12 7 20 7 4" fill="currentColor" stroke="none" />
+    </symbol>
+    <symbol id="ic-pause" viewBox="0 0 24 24">
+      <rect x="6" y="4" width="4" height="16" rx="1" fill="currentColor" stroke="none" />
+      <rect x="14" y="4" width="4" height="16" rx="1" fill="currentColor" stroke="none" />
+    </symbol>
+    <symbol id="ic-repeat" viewBox="0 0 24 24">
+      <path d="m17 2 4 4-4 4" />
+      <path d="M3 11V9a4 4 0 0 1 4-4h14" />
+      <path d="m7 22-4-4 4-4" />
+      <path d="M21 13v2a4 4 0 0 1-4 4H3" />
+    </symbol>
+    <symbol id="ic-music" viewBox="0 0 24 24">
+      <path d="M9 18V5l12-2v13" />
+      <circle cx="6" cy="18" r="3" />
+      <circle cx="18" cy="16" r="3" />
+    </symbol>
+    <symbol id="ic-arrow-left" viewBox="0 0 24 24">
+      <path d="m12 19-7-7 7-7" />
+      <path d="M19 12H5" />
+    </symbol>
+    <symbol id="ic-arrow-up" viewBox="0 0 24 24">
+      <path d="M12 19V5" />
+      <path d="m5 12 7-7 7 7" />
+    </symbol>
+    <symbol id="ic-arrow-right" viewBox="0 0 24 24">
+      <path d="M5 12h14" />
+      <path d="m12 5 7 7-7 7" />
+    </symbol>
+    <symbol id="ic-chevron-left" viewBox="0 0 24 24">
+      <path d="m15 18-6-6 6-6" />
+    </symbol>
+    <symbol id="ic-chevron-right" viewBox="0 0 24 24">
+      <path d="m9 18 6-6-6-6" />
+    </symbol>
+    <symbol id="ic-list" viewBox="0 0 24 24">
+      <path d="M8 6h13M8 12h13M8 18h13" />
+      <circle cx="4" cy="6" r="1" fill="currentColor" stroke="none" />
+      <circle cx="4" cy="12" r="1" fill="currentColor" stroke="none" />
+      <circle cx="4" cy="18" r="1" fill="currentColor" stroke="none" />
+    </symbol>
+    <symbol id="ic-type" viewBox="0 0 24 24">
+      <path d="M4 18 8.5 6 13 18" />
+      <path d="M5.7 14h5.6" />
+      <path d="M16 12c1.2-.8 3.6-.8 4 .8V18" />
+      <path d="M20 15c-1.8-.3-4 .1-4 1.6 0 1.4 1.8 1.9 4 .8" />
+    </symbol>
+    <symbol id="ic-minus" viewBox="0 0 24 24">
+      <path d="M5 12h14" />
+    </symbol>
+    <symbol id="ic-plus" viewBox="0 0 24 24">
+      <path d="M12 5v14M5 12h14" />
+    </symbol>
+    <symbol id="ic-indent" viewBox="0 0 24 24">
+      <path d="M21 6H11M21 12H11M21 18H3" />
+      <path d="m3 8 4 4-4 4" />
+    </symbol>
+    <symbol id="ic-download" viewBox="0 0 24 24">
+      <path d="M12 3v12" />
+      <path d="m7 10 5 5 5-5" />
+      <path d="M4 20h16" />
+    </symbol>
+    <symbol id="ic-file-text" viewBox="0 0 24 24">
+      <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8Z" />
+      <path d="M14 2v6h6M8 13h8M8 17h6" />
+    </symbol>
+    <symbol id="ic-code" viewBox="0 0 24 24">
+      <path d="m8 9-4 3 4 3" />
+      <path d="m16 9 4 3-4 3" />
+      <path d="m13 6-2 12" />
+    </symbol>
+    <symbol id="ic-bookmark" viewBox="0 0 24 24">
+      <path d="M6 3h12a1 1 0 0 1 1 1v17l-7-4-7 4V4a1 1 0 0 1 1-1Z" />
+    </symbol>
+    <symbol id="ic-clock" viewBox="0 0 24 24">
+      <circle cx="12" cy="12" r="9" />
+      <path d="M12 7v5l3 2" />
+    </symbol>
+  </svg>
+
+  <div id="readProgress" class="read-progress" aria-hidden="true"></div>
+
+  <header id="topbar" class="topbar">
     <div class="topbar-inner">
-      <div class="brand" onclick="backToLibrary()">
-        <span class="brand-icon">📖</span>
-        <div>
-          <div class="brand-name">抖音简介书</div>
-          <div class="brand-sub">简介成文 · 声画同阅</div>
-        </div>
+      <!-- Library mode left -->
+      <div id="navLibraryLeft" class="topbar-group topbar-left">
+        <button class="brand-btn" type="button" onclick="backToLibrary()" aria-label="抖音简介书首页">
+          <svg class="ic" aria-hidden="true"><use href="#ic-book" /></svg>
+          <span class="brand-name">抖音简介书</span>
+        </button>
       </div>
 
-      <div class="topbar-right">
+      <!-- Reader mode left -->
+      <div id="navReaderLeft" class="topbar-group topbar-left hidden">
+        <button class="icon-btn" type="button" onclick="backToLibrary()" title="返回书架" aria-label="返回书架">
+          <svg class="ic" aria-hidden="true"><use href="#ic-arrow-left" /></svg>
+        </button>
+        <button id="tocToggleBtn" class="icon-btn hidden" type="button" onclick="toggleToc()" title="目录" aria-label="切换目录" aria-expanded="false">
+          <svg class="ic" aria-hidden="true"><use href="#ic-list" /></svg>
+        </button>
+        <span id="readerNavTitle" class="reader-nav-title"></span>
+      </div>
+
+      <!-- Shared right controls -->
+      <div class="topbar-group topbar-right">
         <div id="miniPlayer" class="mini-player hidden">
-          <button id="playerToggleBtn" class="icon-btn" title="播放/暂停">▶</button>
-          <div class="player-meta">
-            <div id="playerTitle" class="player-title">未播放音乐</div>
-            <div id="playerSub" class="player-sub">点击文章自动播放 BGM</div>
-          </div>
-          <button id="playerLoopBtn" class="icon-btn active" title="单曲循环">🔁</button>
-          <input id="playerVolume" type="range" min="0" max="1" step="0.05" value="0.8" title="音量" />
+          <button id="playerToggleBtn" class="icon-btn icon-btn-sm" type="button" title="播放 / 暂停" aria-label="播放或暂停背景音乐">
+            <svg class="ic" aria-hidden="true"><use id="playerToggleIcon" href="#ic-play" /></svg>
+          </button>
+          <span class="player-dot" aria-hidden="true"></span>
+          <span id="playerTitle" class="player-title" title="背景音乐"></span>
+          <button id="playerLoopBtn" class="icon-btn icon-btn-sm active" type="button" title="单曲循环" aria-label="切换单曲循环" aria-pressed="true">
+            <svg class="ic" aria-hidden="true"><use href="#ic-repeat" /></svg>
+          </button>
+          <input id="playerVolume" class="player-volume" type="range" min="0" max="1" step="0.05" value="0.8" title="音量" aria-label="音量" />
           <audio id="bgmAudio" preload="auto"></audio>
         </div>
 
-        <a href="/admin" class="btn btn-outline btn-sm">管理后台</a>
+        <!-- Library mode right -->
+        <div id="navLibraryRight" class="topbar-group">
+          <div id="searchBox" class="search-box">
+            <svg class="ic ic-sm ic-search" aria-hidden="true"><use href="#ic-search" /></svg>
+            <input id="searchInput" class="search-input" type="search" placeholder="搜索书名或作者" aria-label="搜索书名或作者" oninput="onSearchInput()" />
+            <button id="searchClearBtn" class="search-clear hidden" type="button" onclick="clearSearch()" title="清除" aria-label="清除搜索">
+              <svg class="ic ic-sm" aria-hidden="true"><use href="#ic-x" /></svg>
+            </button>
+          </div>
+          <a href="/admin" class="icon-btn" title="管理后台" aria-label="管理后台">
+            <svg class="ic" aria-hidden="true"><use href="#ic-settings" /></svg>
+          </a>
+        </div>
+
+        <!-- Reader mode right -->
+        <div id="navReaderRight" class="topbar-group hidden">
+          <button id="typoTrigger" class="icon-btn" type="button" popovertarget="typoPopover" title="排版与主题" aria-label="排版与主题">
+            <svg class="ic" aria-hidden="true"><use href="#ic-type" /></svg>
+          </button>
+          <button id="exportTrigger" class="icon-btn" type="button" popovertarget="exportPopover" title="导出" aria-label="导出文章">
+            <svg class="ic" aria-hidden="true"><use href="#ic-download" /></svg>
+          </button>
+        </div>
       </div>
     </div>
   </header>
 
-  <main class="container">
-    <!-- 前台文章列表 -->
-    <section id="view-library" class="tab-panel active">
-      <div class="section-head">
-        <div>
-          <h1>文库阅读</h1>
-          <p class="muted">点击任意文章卡片即可进入沉浸阅读，并自动播放该作品的背景音乐</p>
-        </div>
-        <div class="toolbar">
-          <input id="searchInput" class="input search-input" type="search" placeholder="搜索文章标题或作者..." oninput="renderArticles()" />
-        </div>
+  <div id="scrollSentinel" class="scroll-sentinel" aria-hidden="true"></div>
+
+  <!-- Typography & Theme Popover -->
+  <div id="typoPopover" class="tool-popover" popover="auto">
+    <div class="popover-row">
+      <span class="popover-label">字号</span>
+      <div class="stepper">
+        <button class="icon-btn icon-btn-sm" type="button" onclick="changeFontSize(-1)" title="减小字号" aria-label="减小字号">
+          <svg class="ic" aria-hidden="true"><use href="#ic-minus" /></svg>
+        </button>
+        <span id="fontSizeVal" class="stepper-val">18px</span>
+        <button class="icon-btn icon-btn-sm" type="button" onclick="changeFontSize(1)" title="增大字号" aria-label="增大字号">
+          <svg class="ic" aria-hidden="true"><use href="#ic-plus" /></svg>
+        </button>
       </div>
-      <div id="articlesGrid" class="card-grid"></div>
+    </div>
+    <div class="popover-row">
+      <span class="popover-label">纸色</span>
+      <div class="swatches">
+        <button class="swatch swatch-paper" type="button" data-theme="paper" onclick="changeTheme('paper')" title="暖纸" aria-label="暖纸主题"></button>
+        <button class="swatch swatch-green" type="button" data-theme="green" onclick="changeTheme('green')" title="护眼绿" aria-label="护眼绿主题"></button>
+        <button class="swatch swatch-dark" type="button" data-theme="dark" onclick="changeTheme('dark')" title="夜间" aria-label="夜间主题"></button>
+      </div>
+    </div>
+    <div class="popover-row">
+      <span class="popover-label">字体</span>
+      <div class="segmented">
+        <button class="seg-btn seg-btn-serif" type="button" data-font="serif" onclick="changeFontFamily('serif')" title="宋体衬线">宋</button>
+        <button class="seg-btn seg-btn-sans" type="button" data-font="sans" onclick="changeFontFamily('sans')" title="黑体无衬线">黑</button>
+      </div>
+    </div>
+    <div class="popover-row">
+      <span class="popover-label">首行缩进</span>
+      <button id="indentToggleBtn" class="icon-btn icon-btn-sm" type="button" onclick="toggleIndent()" title="切换首行缩进" aria-label="切换首行缩进" aria-pressed="false">
+        <svg class="ic" aria-hidden="true"><use href="#ic-indent" /></svg>
+      </button>
+    </div>
+  </div>
+
+  <!-- Export Popover -->
+  <div id="exportPopover" class="tool-popover tool-popover-sm" popover="auto">
+    <button class="pop-item" type="button" onclick="exportCurrentArticle('md')">
+      <svg class="ic ic-sm" aria-hidden="true"><use href="#ic-file-text" /></svg>
+      <span>Markdown</span>
+    </button>
+    <button class="pop-item" type="button" onclick="exportCurrentArticle('html')">
+      <svg class="ic ic-sm" aria-hidden="true"><use href="#ic-code" /></svg>
+      <span>独立 HTML</span>
+    </button>
+  </div>
+
+  <main id="mainContent" class="container" tabindex="-1">
+    <!-- Library Bookshelf View -->
+    <section id="view-library" class="view-panel active">
+      <div id="continueBar" class="continue-bar hidden"></div>
+      <div id="heroSection" class="hero-section hidden"></div>
+      <section id="shelfSection">
+        <div id="shelfHeader" class="shelf-header hidden">
+          <h2 id="shelfTitle" class="shelf-title">书架</h2>
+          <span id="shelfCount" class="shelf-count"></span>
+        </div>
+        <div id="articlesGrid" class="book-shelf"></div>
+      </section>
     </section>
 
-    <!-- 前台阅读器 -->
-    <section id="view-reader" class="tab-panel">
-      <div class="reader-topbar">
-        <button class="btn btn-outline btn-sm" onclick="backToLibrary()">← 返回文库</button>
-        <div class="reader-actions">
-          <div class="typo-controls">
-            <button class="btn btn-outline btn-sm" onclick="changeFontSize(-1)" title="减小字号">A-</button>
-            <button class="btn btn-outline btn-sm" onclick="changeFontSize(1)" title="增大字号">A+</button>
-            <select id="themeSelect" class="select" onchange="changeTheme(this.value)" title="阅读主题">
-              <option value="paper">暖纸</option>
-              <option value="green">护眼绿</option>
-              <option value="dark">夜间</option>
-            </select>
-            <label class="checkbox-label"><input type="checkbox" id="indentToggle" onchange="toggleIndent()" /> 首行缩进</label>
+    <!-- Reader View -->
+    <section id="view-reader" class="view-panel">
+      <div class="reader-shell">
+        <aside id="chapterSidebar" class="chapter-sidebar hidden" aria-label="目录">
+          <div class="sidebar-head">
+            <span>目录</span>
+            <button class="icon-btn icon-btn-sm" type="button" onclick="toggleToc(false)" title="收起目录" aria-label="收起目录">
+              <svg class="ic" aria-hidden="true"><use href="#ic-x" /></svg>
+            </button>
           </div>
-          <button class="btn btn-outline btn-sm" onclick="exportCurrentArticle('md')">导出 Markdown</button>
-          <button class="btn btn-outline btn-sm" onclick="exportCurrentArticle('html')">导出独立 HTML</button>
-        </div>
-      </div>
-
-      <div class="reader-layout">
-        <aside id="chapterSidebar" class="chapter-sidebar hidden">
-          <div class="sidebar-title">目录章节</div>
-          <div id="chapterNavList" class="chapter-nav-list"></div>
+          <nav id="chapterNavList" class="chapter-nav-list"></nav>
         </aside>
 
         <article class="reader-paper">
-          <h1 id="readerTitle" class="reader-title"></h1>
-          <div id="readerMeta" class="reader-meta"></div>
-
-          <div id="chapterHeader" class="chapter-header hidden">
-            <h2 id="chapterTitle"></h2>
-            <div class="chapter-pager">
-              <button id="prevChapBtn" class="btn btn-outline btn-sm" onclick="goChapter(-1)">上一章</button>
-              <button id="nextChapBtn" class="btn btn-outline btn-sm" onclick="goChapter(1)">下一章</button>
+          <header class="reader-head">
+            <h1 id="readerTitle" class="reader-title"></h1>
+            <div class="reader-meta-row">
+              <span id="readerMeta"></span>
+              <button id="readerBgmPill" class="reader-bgm-pill hidden" type="button" onclick="togglePlayPause()" title="点击播放背景音乐">
+                <svg class="ic ic-sm" aria-hidden="true"><use href="#ic-music" /></svg>
+                <span id="readerBgmName"></span>
+              </button>
             </div>
-          </div>
 
-          <div id="chapterMusicBanner" class="music-banner hidden">
-            <span>🎵 正在播放：<strong id="chapterMusicName"></strong></span>
-            <button class="btn btn-outline btn-sm" onclick="togglePlayPause()">暂停 / 播放</button>
-          </div>
+            <div id="chapterBar" class="chapter-bar hidden">
+              <h2 id="chapterTitle" class="chapter-heading"></h2>
+              <div class="chapter-pager">
+                <button id="prevChapTopBtn" class="icon-btn icon-btn-sm" type="button" onclick="goChapter(-1)" title="上一章" aria-label="上一章">
+                  <svg class="ic" aria-hidden="true"><use href="#ic-chevron-left" /></svg>
+                </button>
+                <span id="chapCounterTop" class="pager-count"></span>
+                <button id="nextChapTopBtn" class="icon-btn icon-btn-sm" type="button" onclick="goChapter(1)" title="下一章" aria-label="下一章">
+                  <svg class="ic" aria-hidden="true"><use href="#ic-chevron-right" /></svg>
+                </button>
+              </div>
+            </div>
+          </header>
+
+          <hr class="reader-divider" />
 
           <img id="readerCover" class="reader-cover hidden" alt="作品封面" />
           <div id="readerProse" class="reader-prose"></div>
+
+          <footer id="readerFoot" class="reader-foot">
+            <button id="prevChapBotBtn" class="pager-btn hidden" type="button" onclick="goChapter(-1)">
+              <svg class="ic ic-sm" aria-hidden="true"><use href="#ic-chevron-left" /></svg>
+              <span>上一章</span>
+            </button>
+            <div class="reader-foot-center">
+              <span id="endMark" class="end-mark">· 完 ·</span>
+              <div class="reader-foot-actions">
+                <button class="icon-btn icon-btn-sm" type="button" onclick="backToLibrary()" title="返回书架" aria-label="返回书架">
+                  <svg class="ic" aria-hidden="true"><use href="#ic-book" /></svg>
+                </button>
+                <button class="icon-btn icon-btn-sm" type="button" onclick="scrollToTop()" title="返回顶部" aria-label="返回顶部">
+                  <svg class="ic" aria-hidden="true"><use href="#ic-arrow-up" /></svg>
+                </button>
+              </div>
+            </div>
+            <button id="nextChapBotBtn" class="pager-btn hidden" type="button" onclick="goChapter(1)">
+              <span>下一章</span>
+              <svg class="ic ic-sm" aria-hidden="true"><use href="#ic-chevron-right" /></svg>
+            </button>
+          </footer>
         </article>
       </div>
     </section>
   </main>
+
+  <button id="backToTopBtn" class="back-to-top" type="button" onclick="scrollToTop()" title="返回顶部" aria-label="返回顶部">
+    <svg class="back-to-top-ring" viewBox="0 0 44 44" aria-hidden="true">
+      <circle class="ring-track" cx="22" cy="22" r="20" />
+      <circle id="backToTopRing" class="ring-progress" cx="22" cy="22" r="20" />
+    </svg>
+    <svg class="ic" aria-hidden="true"><use href="#ic-arrow-up" /></svg>
+  </button>
 
   <script src="/static/reader.js"></script>
 </body>

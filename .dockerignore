@@ -1,0 +1,28 @@
+# Version control & CI
+.git
+.gitignore
+.github
+
+# Runtime data, secrets & local DB
+data/
+.env
+*.db
+*.sqlite*
+
+# Python caches & virtual environments
+__pycache__/
+*.pyc
+*.pyo
+.pytest_cache/
+.venv/
+venv/
+
+# Build outputs & non-runtime files
+dist/
+build/
+*.spec
+README.md
+docker-compose.yml
+Dockerfile
+.env.example
+cli.py

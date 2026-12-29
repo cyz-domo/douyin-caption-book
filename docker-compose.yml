@@ -1,8 +1,11 @@
 services:
   douyin-book:
+    image: ${DOCKER_IMAGE:-douyin-caption-book:local}
     build:
       context: .
       network: host
+      args:
+        USE_CN_MIRROR: ${USE_CN_MIRROR:-true}
     container_name: douyin-book
     restart: unless-stopped
     ports:

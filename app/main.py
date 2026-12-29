@@ -1,6 +1,7 @@
 """FastAPI application entrypoint with separated public reader and protected admin routes."""
 
 import json
+import re
 from typing import Any
 from urllib.parse import quote
 
@@ -104,7 +105,60 @@ def frontstage_index() -> FileResponse:
 
 @app.get("/api/articles")
 def api_list_articles() -> dict[str, Any]:
-    return {"articles": db.list_articles()}
+    articles = db.list_articles()
+    chapters_by_article = db.list_article_chapter_previews()
+
+    for a in articles:
+        chs = chapters_by_article.get(a["id"], [])
+        clean_tags = bool(a.get("clean_tags", True))
+        auto_paragraph = bool(a.get("auto_paragraph", True))
+
+        formatted_texts = [
+            parser.format_chapter_text(ch, clean_tags=clean_tags, auto_paragraph=auto_paragraph)
+            for ch in chs
+        ]
+        word_count = sum(len(re.sub(r"\s+", "", t)) for t in formatted_texts)
+        read_minutes = max(1, round(word_count / 350)) if word_count > 0 else 1
+
+        excerpt = ""
+        first_text = next((t for t in formatted_texts if t.strip()), "")
+        if first_text:
+            candidate = first_text.strip()
+            title_norm = (a.get("title") or "").strip().rstrip("…")
+            if "\n" in candidate:
+                first_line, rest = candidate.split("\n", 1)
+                if title_norm and first_line.strip() == title_norm and rest.strip():
+                    candidate = rest.strip()
+            flat = re.sub(r"\s+", " ", candidate).strip()
+            if len(flat) > 115:
+                excerpt = flat[:115].rstrip("，。；：、,. ") + "…"
+            else:
+                excerpt = flat
+
+        has_music = any(bool(ch.get("music_path")) for ch in chs)
+        music_title = next(
+            (ch.get("music_title", "").strip() for ch in chs if ch.get("music_path") and (ch.get("music_title") or "").strip()),
+            "",
+        ) or next(
+            ((ch.get("music_title") or "").strip() for ch in chs if (ch.get("music_title") or "").strip()),
+            "",
+        )
+
+        if not a.get("cover_path") and chs:
+            first_ch = chs[0]
+            fallback_cover = first_ch.get("cover_path") or (
+                first_ch["images"][0] if first_ch.get("images") else ""
+            )
+            if fallback_cover:
+                a["cover_path"] = fallback_cover
+
+        a["word_count"] = word_count
+        a["read_minutes"] = read_minutes
+        a["excerpt"] = excerpt
+        a["music_title"] = music_title
+        a["has_music"] = has_music
+
+    return {"articles": articles}
 
 
 @app.get("/api/articles/{article_id}")
