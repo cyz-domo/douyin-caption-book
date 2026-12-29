@@ -396,3 +396,15 @@ body.theme-dark .btn-outline, body.theme-dark .input, body.theme-dark .textarea,
   .reader-paper { padding: 20px 16px; border-radius: 12px; }
   .modal-card { padding: 18px 16px; }
 }
+
+.pill-published {
+  background: #e5f4ea;
+  color: #1e7e34;
+  font-weight: 600;
+  margin-right: 6px;
+}
+.pill-unpublished {
+  background: #f2ece3;
+  color: #78716a;
+  margin-right: 6px;
+}

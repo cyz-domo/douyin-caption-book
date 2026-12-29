@@ -114,6 +114,11 @@
             <select id="authorFilter" class="select" onchange="renderWorks()">
               <option value="">全部作者</option>
             </select>
+            <select id="publishFilter" class="select" onchange="renderWorks()">
+              <option value="all">全部状态</option>
+              <option value="unpublished">未发布</option>
+              <option value="published">已发布</option>
+            </select>
             <select id="worksSort" class="select" onchange="renderWorks()">
               <option value="time_asc">发布时间正序</option>
               <option value="time_desc">发布时间倒序</option>

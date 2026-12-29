@@ -47,6 +47,9 @@ function rowToWork(row: WorkRow): WorkDTO {
 	if (row.comment_count !== undefined) {
 		out.comment_count = Number(row.comment_count || 0);
 	}
+	if (row.published_count !== undefined) {
+		out.published_count = Number(row.published_count || 0);
+	}
 	return out;
 }
 
@@ -88,25 +91,39 @@ export async function listWorks(
 	const stmt = authorId
 		? db
 				.prepare(
-					`SELECT w.*, COALESCE(cc.comment_count, 0) AS comment_count
+					`SELECT w.*,
+					        COALESCE(cc.comment_count, 0) AS comment_count,
+					        COALESCE(pc.published_count, 0) AS published_count
 					 FROM works w
 					 LEFT JOIN (
 					   SELECT aweme_id, COUNT(*) AS comment_count
 					   FROM work_comments
 					   GROUP BY aweme_id
 					 ) cc ON w.aweme_id = cc.aweme_id
+					 LEFT JOIN (
+					   SELECT aweme_id, COUNT(*) AS published_count
+					   FROM article_chapters
+					   GROUP BY aweme_id
+					 ) pc ON w.aweme_id = pc.aweme_id
 					 WHERE w.author_id = ?
 					 ORDER BY w.create_time DESC, w.collected_at DESC`,
 				)
 				.bind(authorId)
 		: db.prepare(
-				`SELECT w.*, COALESCE(cc.comment_count, 0) AS comment_count
+				`SELECT w.*,
+				        COALESCE(cc.comment_count, 0) AS comment_count,
+				        COALESCE(pc.published_count, 0) AS published_count
 				 FROM works w
 				 LEFT JOIN (
 				   SELECT aweme_id, COUNT(*) AS comment_count
 				   FROM work_comments
 				   GROUP BY aweme_id
 				 ) cc ON w.aweme_id = cc.aweme_id
+				 LEFT JOIN (
+				   SELECT aweme_id, COUNT(*) AS published_count
+				   FROM article_chapters
+				   GROUP BY aweme_id
+				 ) pc ON w.aweme_id = pc.aweme_id
 				 ORDER BY w.collected_at DESC, w.create_time DESC`,
 			);
 	const res = await stmt.all<WorkRow>();

@@ -173,18 +173,25 @@ def upsert_work(work: dict[str, Any]) -> dict[str, Any]:
 
 
 def list_works(author_id: str | None = None) -> list[dict[str, Any]]:
-    """List all collected works with comment counts, newest create_time first."""
+    """List all collected works with comment and published chapter counts, newest create_time first."""
     with get_conn() as conn:
         if author_id:
             rows = conn.execute(
                 """
-                SELECT w.*, COALESCE(cc.comment_count, 0) AS comment_count
+                SELECT w.*,
+                       COALESCE(cc.comment_count, 0) AS comment_count,
+                       COALESCE(pc.published_count, 0) AS published_count
                 FROM works w
                 LEFT JOIN (
                     SELECT aweme_id, COUNT(*) AS comment_count
                     FROM work_comments
                     GROUP BY aweme_id
                 ) cc ON w.aweme_id = cc.aweme_id
+                LEFT JOIN (
+                    SELECT aweme_id, COUNT(*) AS published_count
+                    FROM article_chapters
+                    GROUP BY aweme_id
+                ) pc ON w.aweme_id = pc.aweme_id
                 WHERE w.author_id = ?
                 ORDER BY w.create_time DESC, w.collected_at DESC
                 """,
@@ -193,13 +200,20 @@ def list_works(author_id: str | None = None) -> list[dict[str, Any]]:
         else:
             rows = conn.execute(
                 """
-                SELECT w.*, COALESCE(cc.comment_count, 0) AS comment_count
+                SELECT w.*,
+                       COALESCE(cc.comment_count, 0) AS comment_count,
+                       COALESCE(pc.published_count, 0) AS published_count
                 FROM works w
                 LEFT JOIN (
                     SELECT aweme_id, COUNT(*) AS comment_count
                     FROM work_comments
                     GROUP BY aweme_id
                 ) cc ON w.aweme_id = cc.aweme_id
+                LEFT JOIN (
+                    SELECT aweme_id, COUNT(*) AS published_count
+                    FROM article_chapters
+                    GROUP BY aweme_id
+                ) pc ON w.aweme_id = pc.aweme_id
                 ORDER BY w.collected_at DESC, w.create_time DESC
                 """
             ).fetchall()

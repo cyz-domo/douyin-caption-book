@@ -208,12 +208,17 @@ async function loadWorks() {
 function getFilteredSortedWorks() {
   const q = (document.getElementById("worksSearch").value || "").trim().toLowerCase();
   const authorId = document.getElementById("authorFilter").value;
+  const pubFilter = document.getElementById("publishFilter")?.value || "all";
   const sort = document.getElementById("worksSort").value;
-  const list = state.works.filter(
-    (w) =>
+  const list = state.works.filter((w) => {
+    const isPub = Number(w.published_count || 0) > 0;
+    if (pubFilter === "published" && !isPub) return false;
+    if (pubFilter === "unpublished" && isPub) return false;
+    return (
       (!authorId || w.author_id === authorId) &&
       (!q || (w.title || "").toLowerCase().includes(q) || (w.raw_desc || "").toLowerCase().includes(q))
-  );
+    );
+  });
   list.sort((a, b) => (sort === "time_asc" ? a.create_time - b.create_time : b.create_time - a.create_time));
   return list;
 }
@@ -233,12 +238,16 @@ function renderWorks() {
         ? `<img class="work-thumb" src="${w.cover_path}" alt="封面" />`
         : `<div class="work-thumb"></div>`;
       const dateStr = w.create_time ? new Date(w.create_time * 1000).toLocaleDateString("zh-CN") : "";
+      const isPublished = Number(w.published_count || 0) > 0;
+      const pubBadge = isPublished
+        ? `<span class="pill pill-published">已发布</span>`
+        : `<span class="pill pill-unpublished">未发布</span>`;
       return `
         <div class="work-row">
           <input type="checkbox" ${checked} data-aid="${escapeHtml(w.aweme_id)}" onchange="toggleWorkSelect(this.dataset.aid, this.checked)" />
           ${thumb}
           <div class="work-info">
-            <div class="work-title">${escapeHtml(w.title)}</div>
+            <div class="work-title">${pubBadge} ${escapeHtml(w.title)}</div>
             <div class="work-snippet">${escapeHtml(w.raw_desc || "")}</div>
             <div class="work-sub">${escapeHtml(w.author_name || "未知作者")} · ${dateStr} · ${(w.raw_desc || "").trim().length} 字 · 💬 ${w.comment_count || 0} 条评论</div>
           </div>

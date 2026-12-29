@@ -13,6 +13,7 @@ export interface WorkRow {
 	create_time: number;
 	collected_at: string;
 	comment_count?: number;
+	published_count?: number;
 }
 
 export interface WorkDTO {
@@ -30,6 +31,7 @@ export interface WorkDTO {
 	create_time: number;
 	collected_at: string;
 	comment_count?: number;
+	published_count?: number;
 }
 
 export interface ArticleRow {
