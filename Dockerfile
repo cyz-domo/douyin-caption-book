@@ -16,7 +16,7 @@ RUN if [ "$USE_CN_MIRROR" = "true" ]; then \
         pip install --no-cache-dir -r requirements.txt; \
     fi
 
-RUN apt-get update && apt-get install -y --no-install-recommends libatomic1 ffmpeg \
+RUN apt-get update && apt-get install -y --no-install-recommends libatomic1 \
     && if [ "$USE_CN_MIRROR" = "true" ]; then \
         PLAYWRIGHT_DOWNLOAD_HOST=https://npmmirror.com/mirrors/playwright/ playwright install-deps chromium \
         && PLAYWRIGHT_DOWNLOAD_HOST=https://npmmirror.com/mirrors/playwright/ playwright install chromium; \

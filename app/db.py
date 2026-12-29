@@ -47,10 +47,6 @@ def init_db() -> None:
                 cover_url TEXT DEFAULT '',
                 cover_path TEXT DEFAULT '',
                 images_json TEXT NOT NULL DEFAULT '[]',
-                music_title TEXT DEFAULT '',
-                music_author TEXT DEFAULT '',
-                music_url TEXT DEFAULT '',
-                music_path TEXT DEFAULT '',
                 create_time INTEGER NOT NULL DEFAULT 0,
                 collected_at TEXT NOT NULL
             );
@@ -118,6 +114,10 @@ def init_db() -> None:
             conn.execute("ALTER TABLE articles ADD COLUMN auto_paragraph INTEGER NOT NULL DEFAULT 1")
         if "paragraph_indent" not in cols:
             conn.execute("ALTER TABLE articles ADD COLUMN paragraph_indent INTEGER NOT NULL DEFAULT 0")
+        work_cols = {r["name"] for r in conn.execute("PRAGMA table_info(works)").fetchall()}
+        for old_col in ("music_title", "music_author", "music_url", "music_path"):
+            if old_col in work_cols:
+                conn.execute(f"ALTER TABLE works DROP COLUMN {old_col}")
 
 
 def _row_to_work(row: sqlite3.Row) -> dict[str, Any]:
@@ -136,8 +136,8 @@ def upsert_work(work: dict[str, Any]) -> dict[str, Any]:
             INSERT INTO works (
                 aweme_id, aweme_type, source_url, author_id, author_name, author_avatar,
                 raw_desc, title, cover_url, cover_path, images_json,
-                music_title, music_author, music_url, music_path, create_time, collected_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                create_time, collected_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             ON CONFLICT(aweme_id) DO UPDATE SET
                 aweme_type = excluded.aweme_type,
                 source_url = excluded.source_url,
@@ -149,10 +149,6 @@ def upsert_work(work: dict[str, Any]) -> dict[str, Any]:
                 cover_url = excluded.cover_url,
                 cover_path = CASE WHEN excluded.cover_path != '' THEN excluded.cover_path ELSE works.cover_path END,
                 images_json = CASE WHEN excluded.images_json != '[]' THEN excluded.images_json ELSE works.images_json END,
-                music_title = excluded.music_title,
-                music_author = excluded.music_author,
-                music_url = excluded.music_url,
-                music_path = CASE WHEN excluded.music_path != '' THEN excluded.music_path ELSE works.music_path END,
                 create_time = excluded.create_time,
                 collected_at = excluded.collected_at
             """,
@@ -168,10 +164,6 @@ def upsert_work(work: dict[str, Any]) -> dict[str, Any]:
                 work.get("cover_url", ""),
                 work.get("cover_path", ""),
                 images_json,
-                work.get("music_title", ""),
-                work.get("music_author", ""),
-                work.get("music_url", ""),
-                work.get("music_path", ""),
                 int(work.get("create_time", 0) or 0),
                 now,
             ),
@@ -245,12 +237,10 @@ def update_work(aweme_id: str, payload: dict[str, Any]) -> dict[str, Any] | None
 def _all_referenced_media_paths(conn: sqlite3.Connection) -> set[str]:
     """Collect all /media/ paths currently referenced by any row in works."""
     refs: set[str] = set()
-    rows = conn.execute("SELECT cover_path, music_path, images_json FROM works").fetchall()
+    rows = conn.execute("SELECT cover_path, images_json FROM works").fetchall()
     for r in rows:
         if r["cover_path"]:
             refs.add(r["cover_path"])
-        if r["music_path"]:
-            refs.add(r["music_path"])
         for img in json.loads(r["images_json"] or "[]"):
             if img:
                 refs.add(img)
@@ -265,7 +255,6 @@ def delete_work(aweme_id: str) -> bool:
         p
         for p in [
             existing.get("cover_path", ""),
-            existing.get("music_path", ""),
             *(existing.get("images") or []),
         ]
         if p
@@ -365,9 +354,7 @@ def list_article_chapter_previews() -> dict[int, list[dict[str, Any]]]:
                 c.custom_content,
                 w.raw_desc,
                 w.cover_path,
-                w.images_json,
-                w.music_title,
-                w.music_path
+                w.images_json
             FROM article_chapters c
             JOIN works w ON c.aweme_id = w.aweme_id
             ORDER BY c.article_id ASC, c.chapter_order ASC, c.id ASC

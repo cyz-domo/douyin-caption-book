@@ -1,99 +1,64 @@
-"""Content-addressed audio storage, optional ffmpeg compression, and media cleanup."""
+"""WebP cover image compression, atomic storage, and media cleanup."""
 
-import hashlib
+import io
 import json
 import os
-import shutil
-import subprocess
 import tempfile
 from pathlib import Path
 from typing import Any
 
-from app.config import AUDIO_DIR, MEDIA_DIR
+from PIL import Image, ImageOps
 
-AUDIO_COMPRESS_THRESHOLD_BYTES = 500 * 1024
-AUDIO_BITRATE = "64k"
-ALLOWED_AUDIO_EXTS = {".mp3", ".m4a", ".mp4", ".ogg", ".opus"}
+from app.config import COVERS_DIR, MEDIA_DIR
 
-
-def has_ffmpeg() -> bool:
-    """Return True if ffmpeg is available on PATH."""
-    return shutil.which("ffmpeg") is not None
+COVER_MAX_WIDTH = 960
+COVER_WEBP_QUALITY = 82
+LEGACY_COVER_EXTS = {".jpg", ".jpeg", ".png", ".bmp", ".gif", ".tiff"}
 
 
-def _maybe_compress_audio(raw_bytes: bytes, ext: str) -> tuple[bytes, str]:
-    """Transcode large audio or MP4 tracks to 64 kbps AAC (.m4a) when ffmpeg is available."""
-    if not has_ffmpeg():
-        return raw_bytes, ext
-    if len(raw_bytes) <= AUDIO_COMPRESS_THRESHOLD_BYTES and ext != ".mp4":
-        return raw_bytes, ext
+def _encode_cover_webp(raw_bytes: bytes, max_width: int = COVER_MAX_WIDTH, quality: int = COVER_WEBP_QUALITY) -> bytes:
+    """Decode image bytes, resize if wider than max_width, and encode as WebP."""
+    with Image.open(io.BytesIO(raw_bytes)) as img:
+        img = ImageOps.exif_transpose(img)
+        if img.width > max_width:
+            ratio = max_width / float(img.width)
+            new_height = max(1, int(round(img.height * ratio)))
+            img = img.resize((max_width, new_height), Image.Resampling.LANCZOS)
 
-    has_video_track = ext == ".mp4" and any(
-        tok in raw_bytes for tok in (b"avc1", b"hev1", b"hvc1", b"vide")
-    )
+        has_alpha = img.mode in ("RGBA", "LA") or (
+            img.mode == "P" and "transparency" in img.info
+        )
+        converted = img.convert("RGBA" if has_alpha else "RGB")
 
+        out = io.BytesIO()
+        converted.save(out, format="WEBP", quality=quality, method=4)
+        return out.getvalue()
+
+
+def store_cover_webp(
+    raw_bytes: bytes,
+    aweme_id: str,
+    max_width: int = COVER_MAX_WIDTH,
+    quality: int = COVER_WEBP_QUALITY,
+) -> str:
+    """Compress raw cover image bytes to WebP and store atomically under COVERS_DIR."""
+    webp_bytes = _encode_cover_webp(raw_bytes, max_width=max_width, quality=quality)
+    COVERS_DIR.mkdir(parents=True, exist_ok=True)
+    dest = COVERS_DIR / f"{aweme_id}.webp"
+
+    fd, tmp_name = tempfile.mkstemp(prefix=".tmp_cover_", suffix=".webp", dir=str(COVERS_DIR))
     try:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            in_path = Path(tmpdir) / f"input{ext}"
-            out_path = Path(tmpdir) / "output.m4a"
-            in_path.write_bytes(raw_bytes)
-            subprocess.run(
-                [
-                    "ffmpeg",
-                    "-y",
-                    "-hide_banner",
-                    "-loglevel",
-                    "error",
-                    "-i",
-                    str(in_path),
-                    "-vn",
-                    "-c:a",
-                    "aac",
-                    "-b:a",
-                    AUDIO_BITRATE,
-                    "-movflags",
-                    "+faststart",
-                    str(out_path),
-                ],
-                timeout=60,
-                check=False,
-            )
-            if out_path.is_file():
-                out_size = out_path.stat().st_size
-                if out_size > 256 and (has_video_track or out_size < len(raw_bytes) * 0.92):
-                    return out_path.read_bytes(), ".m4a"
+        with os.fdopen(fd, "wb") as f:
+            f.write(webp_bytes)
+        os.replace(tmp_name, dest)
     except Exception:
-        pass
-    return raw_bytes, ext
-
-
-def store_audio_bytes(raw_bytes: bytes, ext: str = ".mp3", compress: bool = True) -> str:
-    """Store audio under a SHA-256 content-addressed filename and return its /media/ URL."""
-    norm_ext = (ext or ".mp3").lower()
-    if norm_ext not in ALLOWED_AUDIO_EXTS:
-        norm_ext = ".mp3"
-
-    final_bytes, final_ext = (
-        _maybe_compress_audio(raw_bytes, norm_ext) if compress else (raw_bytes, norm_ext)
-    )
-    digest = hashlib.sha256(final_bytes).hexdigest()[:16]
-    AUDIO_DIR.mkdir(parents=True, exist_ok=True)
-    dest = AUDIO_DIR / f"{digest}{final_ext}"
-
-    if not dest.is_file() or dest.stat().st_size != len(final_bytes):
-        fd, tmp_name = tempfile.mkstemp(prefix=".tmp_audio_", suffix=final_ext, dir=str(AUDIO_DIR))
         try:
-            with os.fdopen(fd, "wb") as f:
-                f.write(final_bytes)
-            os.replace(tmp_name, dest)
-        except Exception:
-            try:
-                os.unlink(tmp_name)
-            except OSError:
-                pass
-            raise
+            os.unlink(tmp_name)
+        except OSError:
+            pass
+        raise
 
-    return f"/media/audio/{digest}{final_ext}"
+    return f"/media/covers/{aweme_id}.webp"
 
 
 def cleanup_unreferenced_media(candidate_paths: list[str], still_referenced: set[str]) -> list[str]:
@@ -114,85 +79,92 @@ def cleanup_unreferenced_media(candidate_paths: list[str], still_referenced: set
     return removed
 
 
-def optimize_existing_audio(compress: bool = True) -> dict[str, Any]:
-    """Deduplicate (and optionally compress) existing audio files and update DB paths."""
+def migrate_existing_covers_to_webp() -> dict[str, Any]:
+    """Convert all non-WebP cover files in COVERS_DIR to WebP and update DB references."""
     from app import db
 
-    AUDIO_DIR.mkdir(parents=True, exist_ok=True)
-    before_list = [f for f in AUDIO_DIR.iterdir() if f.is_file()]
-    before_files = len(before_list)
-    before_bytes = sum(f.stat().st_size for f in before_list)
+    COVERS_DIR.mkdir(parents=True, exist_ok=True)
+    converted = 0
+    skipped = 0
+    before_bytes = 0
+    after_bytes = 0
+    replacements: dict[str, str] = {}
 
-    path_cache: dict[str, str] = {}
-    updated_works = 0
-    removed_files = 0
-    skipped_locked: list[str] = []
-
-    with db.get_conn() as conn:
-        rows = conn.execute(
-            "SELECT aweme_id, music_path FROM works WHERE music_path != ''"
-        ).fetchall()
-
-        for row in rows:
-            aweme_id = row["aweme_id"]
-            old_path = row["music_path"]
-            if not old_path.startswith("/media/"):
-                continue
-
-            if old_path in path_cache:
-                new_path = path_cache[old_path]
-            else:
-                src = (MEDIA_DIR / old_path[len("/media/"):]).resolve()
-                if not src.is_relative_to(MEDIA_DIR.resolve()) or not src.is_file():
-                    continue
-                new_path = store_audio_bytes(src.read_bytes(), src.suffix, compress=compress)
-                path_cache[old_path] = new_path
-
-            if new_path != old_path:
-                conn.execute(
-                    "UPDATE works SET music_path = ? WHERE aweme_id = ?",
-                    (new_path, aweme_id),
-                )
-                updated_works += 1
-
-    with db.get_conn() as conn:
-        still_referenced = {
-            r["music_path"]
-            for r in conn.execute(
-                "SELECT DISTINCT music_path FROM works WHERE music_path != ''"
-            ).fetchall()
-        }
-
-    for f in list(AUDIO_DIR.iterdir()):
+    for f in sorted(COVERS_DIR.iterdir()):
         if not f.is_file():
             continue
-        rel_url = f"/media/audio/{f.name}"
-        if rel_url in still_referenced:
+        ext = f.suffix.lower()
+        if ext == ".webp":
+            size = f.stat().st_size
+            before_bytes += size
+            after_bytes += size
+            skipped += 1
             continue
+        if ext not in LEGACY_COVER_EXTS:
+            skipped += 1
+            continue
+
+        orig_size = f.stat().st_size
+        before_bytes += orig_size
+        stem = f.stem
         try:
+            raw_bytes = f.read_bytes()
+            new_url = store_cover_webp(raw_bytes, stem)
+            new_path = COVERS_DIR / f"{stem}.webp"
+            after_bytes += new_path.stat().st_size
+            replacements[f"/media/covers/{f.name}"] = new_url
             f.unlink()
-            removed_files += 1
-        except PermissionError:
-            skipped_locked.append(rel_url)
+            converted += 1
+        except Exception:
+            after_bytes += orig_size
+            skipped += 1
 
-    after_list = [f for f in AUDIO_DIR.iterdir() if f.is_file()]
-    after_files = len(after_list)
-    after_bytes = sum(f.stat().st_size for f in after_list)
+    updated_works = 0
+    updated_articles = 0
+    with db.get_conn() as conn:
+        for old_url, new_url in replacements.items():
+            cur_w = conn.execute(
+                "UPDATE works SET cover_path = ? WHERE cover_path = ?",
+                (new_url, old_url),
+            )
+            updated_works += cur_w.rowcount
+            cur_a = conn.execute(
+                "UPDATE articles SET cover_path = ? WHERE cover_path = ?",
+                (new_url, old_url),
+            )
+            updated_articles += cur_a.rowcount
 
-    result: dict[str, Any] = {
-        "before_files": before_files,
-        "after_files": after_files,
+        # Also rewrite any works/articles still pointing at a missing legacy ext if .webp exists
+        for table in ("works", "articles"):
+            rows = conn.execute(
+                f"SELECT DISTINCT cover_path FROM {table} WHERE cover_path LIKE '/media/covers/%' AND cover_path NOT LIKE '%.webp'"
+            ).fetchall()
+            for r in rows:
+                old_url = r["cover_path"]
+                filename = old_url.rsplit("/", 1)[-1]
+                stem = Path(filename).stem
+                webp_file = COVERS_DIR / f"{stem}.webp"
+                if webp_file.is_file():
+                    new_url = f"/media/covers/{stem}.webp"
+                    cur = conn.execute(
+                        f"UPDATE {table} SET cover_path = ? WHERE cover_path = ?",
+                        (new_url, old_url),
+                    )
+                    if table == "works":
+                        updated_works += cur.rowcount
+                    else:
+                        updated_articles += cur.rowcount
+
+    return {
+        "converted": converted,
+        "skipped": skipped,
+        "updated_works": updated_works,
+        "updated_articles": updated_articles,
         "before_bytes": before_bytes,
         "after_bytes": after_bytes,
         "saved_bytes": before_bytes - after_bytes,
-        "updated_works": updated_works,
-        "removed_files": removed_files,
-        "ffmpeg_used": has_ffmpeg() and compress,
     }
-    if skipped_locked:
-        result["skipped_locked"] = skipped_locked
-    return result
 
 
 if __name__ == "__main__":
-    print(json.dumps(optimize_existing_audio(), ensure_ascii=False, indent=2))
+    print(json.dumps(migrate_existing_covers_to_webp(), ensure_ascii=False, indent=2))

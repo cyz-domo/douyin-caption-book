@@ -257,18 +257,6 @@ def _parse_aweme_dict(aweme: dict[str, Any], source_url: str = "") -> dict[str, 
         if u:
             image_urls.append(u)
 
-    music = aweme.get("music") or {}
-    music_title = str(music.get("title") or "")
-    music_author = str(music.get("author") or "")
-    play_addr = video.get("play_addr") or {}
-    play_addr_uri = str(play_addr.get("uri") or "")
-    music_url = _pick_first_url(music.get("play_url"))
-    if not music_url:
-        if play_addr_uri.startswith("http"):
-            music_url = play_addr_uri
-        else:
-            music_url = _pick_first_url(play_addr)
-
     return {
         "aweme_id": aweme_id,
         "aweme_type": "note" if is_note else "video",
@@ -280,9 +268,6 @@ def _parse_aweme_dict(aweme: dict[str, Any], source_url: str = "") -> dict[str, 
         "title": extract_title(raw_desc, fallback=f"作品 {aweme_id}"),
         "cover_url": cover_url,
         "image_urls": image_urls,
-        "music_title": music_title,
-        "music_author": music_author,
-        "music_url": music_url,
         "create_time": int(aweme.get("create_time") or 0),
     }
 
@@ -328,35 +313,26 @@ async def _download_file(client: httpx.AsyncClient, url: str, dest: Path) -> boo
 
 
 async def download_work_media(work: dict[str, Any]) -> dict[str, Any]:
-    """Download cover, note images, and background music locally."""
+    """Download cover (compressed to WebP) and note images locally."""
     aweme_id = sanitize_aweme_id(work["aweme_id"])
     headers = {
         "User-Agent": DEFAULT_UA,
         "Referer": "https://www.douyin.com/",
     }
     cover_path = ""
-    music_path = ""
     local_images: list[str] = []
 
     async with httpx.AsyncClient(timeout=25.0, headers=headers, trust_env=False) as client:
         if work.get("cover_url"):
-            dest = COVERS_DIR / f"{aweme_id}.jpg"
+            dest = COVERS_DIR / f"{aweme_id}.webp"
             if dest.is_file() and dest.stat().st_size > 256:
-                cover_path = f"/media/covers/{aweme_id}.jpg"
-            elif await _download_file(client, work["cover_url"], dest):
-                cover_path = f"/media/covers/{aweme_id}.jpg"
-
-        if work.get("music_url"):
-            url_lower = work["music_url"].lower()
-            if ".m4a" in url_lower:
-                ext = ".m4a"
-            elif ".mp3" in url_lower or "ies-music" in url_lower:
-                ext = ".mp3"
+                cover_path = f"/media/covers/{aweme_id}.webp"
             else:
-                ext = ".mp4"
-            raw_audio = await _download_bytes(client, work["music_url"])
-            if raw_audio:
-                music_path = await asyncio.to_thread(media.store_audio_bytes, raw_audio, ext)
+                raw_cover = await _download_bytes(client, work["cover_url"])
+                if raw_cover:
+                    cover_path = await asyncio.to_thread(
+                        media.store_cover_webp, raw_cover, aweme_id
+                    )
 
         for idx, img_url in enumerate(work.get("image_urls") or []):
             dest = IMAGES_DIR / f"{aweme_id}_{idx}.jpg"
@@ -364,7 +340,6 @@ async def download_work_media(work: dict[str, Any]) -> dict[str, Any]:
                 local_images.append(f"/media/images/{aweme_id}_{idx}.jpg")
 
     work["cover_path"] = cover_path
-    work["music_path"] = music_path
     work["images"] = local_images
     return work
 

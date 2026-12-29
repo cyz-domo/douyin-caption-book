@@ -1,17 +1,18 @@
 # 抖音简介书 (Douyin Caption Book)
 
-将抖音作者在简介（`desc`）中连载的长文、故事或图文作品完整采集到本地，自动下载封面图与背景音乐（BGM），形成可沉浸阅读、点击文章自动播放对应原声音乐的前后台分离 Web 应用，同时提供结构化 JSON 输出的 CLI 工具，方便人工或 AI Agent 自动化操作。
+将抖音作者在简介（`desc`）中连载的长文、故事或图文作品完整采集到本地，自动下载并压缩封面图为 WebP，形成可沉浸阅读的纯阅读前后台分离 Web 应用，同时支持部署到 Cloudflare Workers（D1 + R2 + Static Assets），并提供结构化 JSON 输出的 CLI 工具，方便人工或 AI Agent 自动化操作与增量同步。
 
 ---
 
 ## 核心特性
 
-- **完整信息采集**：支持手机分享短链（`v.douyin.com`）、网页 `/note/` 与 `/video/` 链接，以及作者主页/`sec_user_id` 批量抓取，完整提取标题、简介全文、封面图与背景音乐直链并本地持久化托管。
+- **完整信息采集**：支持手机分享短链（`v.douyin.com`）、网页 `/note/` 与 `/video/` 链接，以及作者主页/`sec_user_id` 批量抓取，完整提取标题、简介全文、评论与 WebP 压缩封面图。
 - **前后台分离架构**：
-  - **公开前台（`/`）**：纯阅读界面，支持文章搜索、章节目录切换、阅读排版调节（字号、暖纸/护眼绿/夜间主题、首行缩进）、点击文章自动播放 BGM（离开阅读页自动停播）及导出 Markdown / 独立 HTML。
-  - **受保护后台（`/admin`）**：集成管理员登录门禁与防爆破锁定（5 次失败锁定 15 分钟），支持单作品/作者批量采集、素材库编辑、多作品排序合并成书、排版预设及抖音登录态管理。
+  - **公开前台（`/`）**：纯阅读界面，支持文章搜索、合集总览、按章懒加载、评论区、阅读排版调节（字号、暖纸/护眼绿/夜间主题、字体、首行缩进）及导出 Markdown / 独立 HTML。
+  - **受保护后台（`/admin`）**：集成管理员登录门禁与防爆破锁定（5 次失败锁定 15 分钟），支持单作品/作者批量采集（本地模式）、素材库编辑、多作品排序合并成书、章节批量管理、排版预设及 API Token 管理。
+- **Cloudflare Workers 云端托管**：`worker/` 目录提供基于 TypeScript + D1（SQLite）+ R2（WebP 封面）+ Workers Static Assets 的无服务器版本，前端复用 `static/`。本地负责 Playwright 采集，通过 `cli.py sync` 一键增量推送到云端。
 - **持久化登录态 & 跨环境迁移**：基于 Playwright `launch_persistent_context` 保存完整的浏览器上下文，支持后台一键导出/导入 `douyin_auth_state.json` 或粘贴 `Cookie`，方便本地扫码后迁移到无桌面 Linux 服务器。
-- **AI 友好的 CLI 工具（`cli.py`）**：全命令输出标准 JSON，支持 AI Agent 直接调用完成采集、查询、编辑与发布。
+- **AI 友好的 CLI 工具（`cli.py`）**：全命令输出标准 JSON，支持 AI Agent 直接调用完成采集、查询、编辑、发布与云端同步。
 
 ---
 
@@ -112,6 +113,32 @@ python cli.py articles publish \
 # 删除指定文章
 python cli.py articles delete 3
 ```
+
+### 5. 封面 WebP 优化与 Cloudflare 增量同步
+
+```powershell
+# 将本地历史封面图批量压缩为 WebP 并更新数据库引用
+python cli.py media optimize-covers
+
+# 将本地数据库与 WebP 封面增量同步到 Cloudflare Worker（D1 + R2）
+python cli.py sync --server https://你的域名 --token 你的API_TOKEN
+```
+
+---
+
+## Cloudflare Workers 部署（推荐）
+
+`worker/` 使用 `cf` CLI、`cloudflare.config.ts`、**D1**（数据库）、**R2**（WebP 封面对象存储）与 **Workers Static Assets**（复用根目录 `static/`）：
+
+```powershell
+cd worker
+npm install
+npm run sync-static
+npm run typecheck
+cf deploy
+```
+
+> 云端模式会自动隐藏后台的本地 Playwright 采集入口与抖音登录态配置，保留文章/合集/章节/评论编辑与 API Token 管理。日常只需在本地采集，再运行 `python cli.py sync --server <URL> --token <TOKEN>` 即可增量上线。
 
 ---
 

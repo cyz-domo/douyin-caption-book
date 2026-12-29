@@ -426,55 +426,6 @@ body.has-guide .topbar {
   background: var(--surface-soft);
 }
 
-/* Mini BGM Player */
-.mini-player {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  height: 36px;
-  padding: 0 10px 0 4px;
-  border-radius: 999px;
-  background: var(--surface-soft);
-  border: 1px solid var(--line-soft);
-  max-width: 250px;
-}
-
-.player-dot {
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: var(--muted);
-  flex-shrink: 0;
-  opacity: 0.5;
-}
-
-.mini-player.is-playing .player-dot {
-  background: var(--accent);
-  opacity: 1;
-  animation: pulseDot 1.6s ease-in-out infinite;
-}
-
-@keyframes pulseDot {
-  0%, 100% { transform: scale(1); opacity: 1; }
-  50% { transform: scale(1.45); opacity: 0.55; }
-}
-
-.player-title {
-  font-size: 0.78rem;
-  color: var(--ink);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  max-width: 96px;
-}
-
-.player-volume {
-  width: 48px;
-  height: 3px;
-  cursor: pointer;
-  accent-color: var(--accent);
-}
-
 /* Native Popovers */
 .tool-popover {
   width: 260px;
@@ -1034,20 +985,6 @@ body.has-guide .topbar {
   letter-spacing: 0.08em;
 }
 
-.eyebrow-bgm {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  padding: 2px 9px;
-  border-radius: 999px;
-  background: var(--surface-soft);
-  color: var(--muted);
-  max-width: 240px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
 .hero-title {
   margin: 0;
   font-family: var(--font-serif);
@@ -1136,6 +1073,7 @@ body.has-guide .topbar {
   font-size: 0.8rem;
   color: var(--muted);
   font-variant-numeric: tabular-nums;
+  white-space: nowrap;
 }
 
 .book-shelf {
@@ -1636,26 +1574,6 @@ body.has-guide .topbar {
   color: var(--muted);
 }
 
-.reader-bgm-pill {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  border: 1px solid var(--line);
-  background: var(--surface-soft);
-  color: var(--accent);
-  border-radius: 999px;
-  padding: 2px 10px;
-  font-family: inherit;
-  font-size: 0.78rem;
-  cursor: pointer;
-  transition: border-color 0.15s ease, background 0.15s ease;
-}
-
-.reader-bgm-pill:hover {
-  border-color: var(--accent);
-  background: var(--accent-soft);
-}
-
 .reader-source-link {
   display: inline-flex;
   align-items: center;
@@ -1690,10 +1608,14 @@ body.has-guide .topbar {
 
 .chapter-heading {
   margin: 0;
+  flex: 1;
+  min-width: 0;
   font-family: var(--font-serif);
   font-size: 1.16rem;
   font-weight: 700;
+  line-height: 1.45;
   color: var(--ink);
+  text-wrap: balance;
 }
 
 .chapter-pager {
@@ -1708,6 +1630,8 @@ body.has-guide .topbar {
   color: var(--muted);
   font-variant-numeric: tabular-nums;
   padding: 0 4px;
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 
 .reader-divider {
@@ -1728,23 +1652,30 @@ body.has-guide .topbar {
 .reader-prose {
   font-family: var(--font-serif);
   font-size: 18px;
-  line-height: 1.95;
+  line-height: 1.85;
   color: var(--ink-prose);
   letter-spacing: 0.015em;
+  overflow-wrap: break-word;
 }
 
 .reader-prose.font-sans {
   font-family: var(--font-sans);
-  line-height: 1.85;
+  line-height: 1.78;
   letter-spacing: 0;
 }
 
 .reader-prose p {
-  margin: 0 0 1.25em;
+  margin: 0 0 0.85em;
+  text-wrap: pretty;
 }
 
 .reader-prose.indented p {
   text-indent: 2em;
+  margin-bottom: 0.55em;
+}
+
+.reader-prose p:last-child {
+  margin-bottom: 0;
 }
 
 .reader-foot {
@@ -1767,7 +1698,8 @@ body.has-guide .topbar {
   gap: 12px;
 }
 
-.reader-foot:has(.pager-btn:not(.hidden)) .reader-foot-center {
+.reader-foot:has(.pager-btn:not(.hidden)) .reader-foot-center,
+.reader-foot.has-pager .reader-foot-center {
   justify-content: center;
 }
 
@@ -1791,6 +1723,13 @@ body.has-guide .topbar {
   font-size: 0.86rem;
   color: var(--muted);
   letter-spacing: 0.25em;
+  white-space: nowrap;
+  flex-shrink: 0;
+  font-variant-numeric: tabular-nums;
+}
+
+.end-mark.is-counter {
+  letter-spacing: 0.04em;
 }
 
 /* Floating Back-to-Top Button with Reading Progress Ring */
@@ -2110,6 +2049,8 @@ body.is-scrolled .back-to-top {
   font-family: inherit;
   font-size: 0.82rem;
   cursor: pointer;
+  white-space: nowrap;
+  flex-shrink: 0;
   transition: border-color 0.15s ease, color 0.15s ease, background 0.15s ease;
 }
 
@@ -2158,17 +2099,6 @@ body.is-scrolled .back-to-top {
   .search-box:focus-within,
   .search-box.has-value {
     width: 158px;
-  }
-
-  .player-title,
-  .player-volume,
-  .player-dot {
-    display: none;
-  }
-
-  .mini-player {
-    padding: 0 2px;
-    gap: 2px;
   }
 
   .container {
@@ -2264,6 +2194,50 @@ body.is-scrolled .back-to-top {
     border-radius: 12px;
   }
 
+  .chapter-bar {
+    align-items: flex-start;
+    gap: 8px;
+  }
+
+  .chapter-heading {
+    font-size: 1.04rem;
+  }
+
+  .chapter-pager {
+    gap: 2px;
+  }
+
+  .pager-count {
+    padding: 0 2px;
+    font-size: 0.76rem;
+  }
+
+  .reader-foot {
+    gap: 8px;
+  }
+
+  .reader-foot.has-pager {
+    flex-wrap: nowrap;
+    align-items: center;
+  }
+
+  .reader-foot.has-pager .reader-foot-center {
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+  }
+
+  .reader-foot .pager-btn {
+    padding: 6px 11px;
+    font-size: 0.8rem;
+  }
+
+  .reader-foot.has-pager .end-mark.is-counter {
+    font-size: 0.8rem;
+    letter-spacing: 0.02em;
+  }
+
   .comments-panel {
     padding: 20px 16px;
     border-radius: 12px;
@@ -2291,10 +2265,6 @@ body.is-scrolled .back-to-top {
   .read-progress,
   .hero-cta {
     transition: none;
-  }
-
-  .mini-player.is-playing .player-dot {
-    animation: none;
   }
 
   .settings-guide {

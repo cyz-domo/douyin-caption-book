@@ -51,7 +51,13 @@
     <main class="container">
       <!-- 导入采集 -->
       <section id="tab-import" class="tab-panel active">
-        <div class="import-grid">
+        <div id="cloudSyncGuide" class="panel-card hidden">
+          <h2>云端部署说明（本地采集 + 增量同步）</h2>
+          <p class="muted">当前站点运行在 Cloudflare Workers（D1 + R2），不支持在云端直接启动 Chromium 抓取抖音。请在本地电脑完成采集后，运行以下命令一键增量同步到本站点：</p>
+          <pre id="cloudSyncCmd" class="status-banner" style="white-space:pre-wrap;word-break:break-all;font-family:ui-monospace,Consolas,monospace;">python cli.py sync --server https://你的域名 --token 你的API_TOKEN</pre>
+          <p class="muted" style="margin-top:10px;">你可以在「登录与安全」中生成 / 重置 API Token；已同步的作品、合集、章节与评论都可以直接在本后台编辑管理。</p>
+        </div>
+        <div id="localImportGrid" class="import-grid">
           <div class="panel-card">
             <h2>单作品链接导入</h2>
             <p class="muted">支持手机分享口令（<code>v.douyin.com</code>）或网页链接（<code>/note/...</code>、<code>/video/...</code>）</p>
@@ -137,7 +143,7 @@
       <!-- 登录与安全 -->
       <section id="tab-security" class="tab-panel">
         <div class="import-grid">
-          <div class="panel-card">
+          <div id="douyinAuthCard" class="panel-card">
             <h2>抖音登录态配置</h2>
             <p class="muted">当前状态：<strong id="douyinAuthBadge">检测中...</strong></p>
             <div class="options-row">
@@ -201,8 +207,7 @@
     <div class="modal-card modal-card-lg">
       <h3>作品评论管理</h3>
       <p id="commentsModalSubtitle" class="muted"></p>
-      <div class="options-row">
-        <label>采集条数：
+      <div id="commentsScrapeRow" class="options-row">
           <select id="scrapeCommentsMax" class="select">
             <option value="20">20 条</option>
             <option value="30" selected>30 条</option>

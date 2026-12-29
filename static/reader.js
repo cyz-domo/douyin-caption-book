@@ -3,17 +3,12 @@ const STORAGE_KEYS = {
   theme: "dybook_theme",
   indent: "dybook_indent",
   fontFamily: "dybook_font_family",
-  autoPlayBgm: "dybook_autoplay_bgm",
-  bgmLoop: "dybook_bgm_loop",
-  bgmVolume: "dybook_bgm_volume",
   commentFilter: "dybook_comment_filter",
   collectionView: "dybook_collection_view",
   collectionSort: "dybook_collection_sort",
   settingsGuideSeen: "dybook_settings_guide_seen",
   lastRead: "dybook_last_read",
 };
-
-const savedVolume = parseFloat(localStorage.getItem(STORAGE_KEYS.bgmVolume) || "0.8");
 
 const state = {
   articles: [],
@@ -23,9 +18,6 @@ const state = {
   theme: localStorage.getItem(STORAGE_KEYS.theme) || "paper",
   indent: localStorage.getItem(STORAGE_KEYS.indent) !== "false",
   fontFamily: localStorage.getItem(STORAGE_KEYS.fontFamily) || "serif",
-  autoPlayBgm: localStorage.getItem(STORAGE_KEYS.autoPlayBgm) !== "false",
-  bgmLoop: localStorage.getItem(STORAGE_KEYS.bgmLoop) !== "false",
-  bgmVolume: Number.isFinite(savedVolume) ? Math.min(1, Math.max(0, savedVolume)) : 0.8,
   tocOpen: window.innerWidth > 900,
   continueDismissed: false,
   commentFilter: localStorage.getItem(STORAGE_KEYS.commentFilter) === "author" ? "author" : "all",
@@ -35,7 +27,6 @@ const state = {
   chapterCache: new Map(),
   chapterInflight: new Map(),
   chapterRenderSeq: 0,
-  pendingAudioUrl: "",
 };
 
 const RING_CIRCUMFERENCE = 125.66;
@@ -44,38 +35,6 @@ const mainContent = document.getElementById("mainContent");
 const readProgress = document.getElementById("readProgress");
 const backToTopBtn = document.getElementById("backToTopBtn");
 const backToTopRing = document.getElementById("backToTopRing");
-const audioEl = document.getElementById("bgmAudio");
-const miniPlayer = document.getElementById("miniPlayer");
-const playerToggleIcon = document.getElementById("playerToggleIcon");
-const playerTitle = document.getElementById("playerTitle");
-const playerLoopBtn = document.getElementById("playerLoopBtn");
-const playerVolume = document.getElementById("playerVolume");
-const readerBgmPill = document.getElementById("readerBgmPill");
-const readerBgmName = document.getElementById("readerBgmName");
-
-audioEl.loop = state.bgmLoop;
-audioEl.volume = state.bgmVolume;
-playerVolume.value = String(state.bgmVolume);
-playerLoopBtn.classList.toggle("active", state.bgmLoop);
-playerLoopBtn.setAttribute("aria-pressed", String(state.bgmLoop));
-
-document.getElementById("playerToggleBtn").addEventListener("click", togglePlayPause);
-playerLoopBtn.addEventListener("click", () => {
-  state.bgmLoop = !state.bgmLoop;
-  audioEl.loop = state.bgmLoop;
-  localStorage.setItem(STORAGE_KEYS.bgmLoop, String(state.bgmLoop));
-  playerLoopBtn.classList.toggle("active", state.bgmLoop);
-  playerLoopBtn.setAttribute("aria-pressed", String(state.bgmLoop));
-});
-playerVolume.addEventListener("input", () => {
-  const v = Math.min(1, Math.max(0, parseFloat(playerVolume.value)));
-  if (!Number.isFinite(v)) return;
-  state.bgmVolume = v;
-  audioEl.volume = v;
-  localStorage.setItem(STORAGE_KEYS.bgmVolume, String(v));
-});
-audioEl.addEventListener("play", syncAudioUI);
-audioEl.addEventListener("pause", syncAudioUI);
 
 const typoTrigger = document.getElementById("typoTrigger");
 const typoPopover = document.getElementById("typoPopover");
@@ -262,21 +221,6 @@ document.addEventListener("keydown", (e) => {
   if (e.key === "ArrowRight") goChapter(1);
 });
 
-function syncAudioUI() {
-  const playing = !audioEl.paused && Boolean(audioEl.src);
-  playerToggleIcon.setAttribute("href", playing ? "#ic-pause" : "#ic-play");
-  miniPlayer.classList.toggle("is-playing", playing);
-
-  const ch = getCurrentChapter();
-  const hasMusic = Boolean(ch && (ch.music_path || ch.has_music));
-  if (hasMusic && !playing) {
-    readerBgmName.textContent = ch.music_title || "原声音乐";
-    readerBgmPill.classList.remove("hidden");
-  } else {
-    readerBgmPill.classList.add("hidden");
-  }
-}
-
 function getCurrentChapter() {
   if (!state.currentArticle) return null;
   const chapters = state.currentArticle.chapters || [];
@@ -304,11 +248,6 @@ function applyTypography() {
   const indentBtn = document.getElementById("indentToggleBtn");
   indentBtn.classList.toggle("active", state.indent);
   indentBtn.setAttribute("aria-checked", String(state.indent));
-  const autoPlayBtn = document.getElementById("autoPlayToggleBtn");
-  if (autoPlayBtn) {
-    autoPlayBtn.classList.toggle("active", state.autoPlayBgm);
-    autoPlayBtn.setAttribute("aria-checked", String(state.autoPlayBgm));
-  }
   document.querySelectorAll("#readerComments .seg-btn[data-filter]").forEach((btn) => {
     btn.classList.toggle("active", btn.dataset.filter === state.commentFilter);
   });
@@ -336,70 +275,6 @@ function toggleIndent() {
   state.indent = !state.indent;
   localStorage.setItem(STORAGE_KEYS.indent, String(state.indent));
   applyTypography();
-}
-
-function toggleAutoPlayBgm() {
-  state.autoPlayBgm = !state.autoPlayBgm;
-  localStorage.setItem(STORAGE_KEYS.autoPlayBgm, String(state.autoPlayBgm));
-  applyTypography();
-  if (document.body.classList.contains("is-reading")) {
-    const ch = getCurrentChapter();
-    if (ch && ch.music_path) {
-      if (state.autoPlayBgm && audioEl.paused) {
-        if (!audioEl.src && state.pendingAudioUrl) {
-          audioEl.src = state.pendingAudioUrl;
-        }
-        audioEl.play().catch(() => {});
-      } else if (!state.autoPlayBgm && !audioEl.paused) {
-        audioEl.pause();
-      }
-      syncAudioUI();
-    }
-  }
-}
-
-function togglePlayPause() {
-  if (!audioEl.src && state.pendingAudioUrl) {
-    audioEl.src = state.pendingAudioUrl;
-  }
-  if (!audioEl.src) return;
-  if (audioEl.paused) audioEl.play().catch(() => {});
-  else audioEl.pause();
-}
-
-function playChapterMusic(chapter) {
-  if (!chapter || !chapter.music_path) {
-    state.pendingAudioUrl = "";
-    audioEl.pause();
-    audioEl.removeAttribute("src");
-    miniPlayer.classList.add("hidden");
-    readerBgmPill.classList.add("hidden");
-    return;
-  }
-  state.pendingAudioUrl = chapter.music_path;
-  miniPlayer.classList.remove("hidden");
-  const title = chapter.music_title || "原声音乐";
-  playerTitle.textContent = title;
-  playerTitle.title = title;
-  const targetUrl = new URL(chapter.music_path, window.location.origin).href;
-  if (state.autoPlayBgm) {
-    if (audioEl.src !== targetUrl) audioEl.src = chapter.music_path;
-    audioEl.play().catch(() => {});
-  } else {
-    audioEl.pause();
-    if (audioEl.src && audioEl.src !== targetUrl) {
-      audioEl.removeAttribute("src");
-    }
-  }
-  syncAudioUI();
-}
-
-function stopMusic() {
-  state.pendingAudioUrl = "";
-  audioEl.pause();
-  audioEl.currentTime = 0;
-  miniPlayer.classList.add("hidden");
-  readerBgmPill.classList.add("hidden");
 }
 
 function saveLastRead(article, chapterIdx, scrollRatio = 0) {
@@ -467,7 +342,6 @@ function switchChromeMode(mode) {
 
 function backToLibrary(fromPopState = false) {
   flushCurrentScrollProgress();
-  stopMusic();
   switchChromeMode("library");
   resetReadingProgress();
   if (!fromPopState && window.location.search.includes("article=")) {
@@ -576,12 +450,6 @@ function renderHero(article) {
     return;
   }
   const eyebrowTag = article.chapter_count > 1 ? `${article.chapter_count} 章合集` : "精选开卷";
-  const bgmBadge = article.has_music
-    ? `<span class="eyebrow-bgm" title="${escapeHtml(article.music_title || "原声音乐")}">
-         <svg class="ic ic-sm" aria-hidden="true"><use href="#ic-music" /></svg>
-         ${escapeHtml(article.music_title || "原声音乐")}
-       </span>`
-    : "";
   const words = formatWordCount(article.word_count);
   hero.innerHTML = `
     <div class="hero-book" role="button" tabindex="0" onclick="openArticle(${article.id}, 0, false, 'push', true)" onkeydown="onCardKey(event, ${article.id})">
@@ -589,7 +457,6 @@ function renderHero(article) {
       <div class="hero-body">
         <div class="hero-eyebrow">
           <span class="eyebrow-tag">${eyebrowTag}</span>
-          ${bgmBadge}
         </div>
         <h1 class="hero-title">${escapeHtml(article.title)}</h1>
         <div class="hero-meta">
@@ -670,11 +537,8 @@ function renderArticles() {
 
   grid.innerHTML = filtered
     .map((a) => {
-      const musicBadge = a.has_music
-        ? `<span class="cover-badge" title="${escapeHtml(a.music_title || "含背景音乐")}"><svg class="ic ic-sm" aria-hidden="true"><use href="#ic-music" /></svg></span>`
-        : "";
       const chapterBadge = a.chapter_count > 1 ? `<span class="cover-badge">${a.chapter_count}章</span>` : "";
-      const badgesHtml = musicBadge || chapterBadge ? `<div class="cover-badges">${chapterBadge}${musicBadge}</div>` : "";
+      const badgesHtml = chapterBadge ? `<div class="cover-badges">${chapterBadge}</div>` : "";
       const excerptOverlay = a.excerpt
         ? `<div class="cover-excerpt-overlay"><span>${escapeHtml(a.excerpt)}</span></div>`
         : "";
@@ -827,7 +691,6 @@ async function openArticle(
   }
   const chapters = state.currentArticle.chapters || [];
   if (preferOverview && chapters.length > 1) {
-    stopMusic();
     resetReadingProgress();
     switchChromeMode("collection");
     renderCollection();
@@ -881,7 +744,6 @@ async function openArticle(
 function openCollectionOverview() {
   if (!state.currentArticle) return;
   flushCurrentScrollProgress();
-  stopMusic();
   resetReadingProgress();
   switchChromeMode("collection");
   renderCollection();
@@ -1032,10 +894,7 @@ function renderCollectionChapters() {
         const title = ch.display_title || ch.title || `第 ${idx + 1} 章`;
         const words = getChapterWordCount(ch);
         const mins = Math.max(1, Math.round(words / 350));
-        const icons = [
-          ch.has_music || ch.music_path ? `<svg class="ic ic-sm" aria-hidden="true"><use href="#ic-music" /></svg>` : "",
-          ch.comment_count ? `<span>${ch.comment_count}</span>` : "",
-        ].join("");
+        const icons = ch.comment_count ? `<span>${ch.comment_count}</span>` : "";
         return `
           <button class="chap-row ${idx === lastChapIdx ? "is-last-read" : ""}" type="button" onclick="openCollectionChapter(${idx})">
             <span class="chap-row-num">${num}</span>
@@ -1053,9 +912,6 @@ function renderCollectionChapters() {
         const words = getChapterWordCount(ch);
         const mins = Math.max(1, Math.round(words / 350));
         const exc = ch.excerpt || chapterExcerpt(ch, 68);
-        const musicIcon = ch.has_music || ch.music_path
-          ? `<span class="meta-item"><svg class="ic ic-sm" aria-hidden="true"><use href="#ic-music" /></svg></span>`
-          : "";
         const cmtIcon = ch.comment_count
           ? `<span class="meta-item"><svg class="ic ic-sm" aria-hidden="true"><use href="#ic-message" /></svg>${ch.comment_count}</span>`
           : "";
@@ -1068,7 +924,6 @@ function renderCollectionChapters() {
             <div class="chap-card-meta">
               <span>约 ${mins} 分钟</span>
               ${words ? `<span>${words} 字</span>` : ""}
-              ${musicIcon}
               ${cmtIcon}
             </div>
           </button>`;
@@ -1135,11 +990,14 @@ function renderReaderShell(ch) {
 
   const hasChapters = chapters.length > 1;
   const chapterBar = document.getElementById("chapterBar");
+  const readerFoot = document.getElementById("readerFoot");
   const prevBot = document.getElementById("prevChapBotBtn");
   const nextBot = document.getElementById("nextChapBotBtn");
   const endMark = document.getElementById("endMark");
 
   syncTocVisibility();
+  readerFoot.classList.toggle("has-pager", hasChapters);
+  endMark.classList.toggle("is-counter", hasChapters);
   if (hasChapters) {
     chapterBar.classList.remove("hidden");
     prevBot.classList.remove("hidden");
@@ -1173,7 +1031,6 @@ function renderReader(initialScrollRatio = 0) {
   if (!ch) return;
 
   saveLastRead(art, state.currentChapterIdx, initialScrollRatio);
-  playChapterMusic(ch);
 
   const sourceLink = document.getElementById("readerSourceLink");
   if (sourceLink) {

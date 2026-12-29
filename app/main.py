@@ -2,12 +2,9 @@
 
 import hashlib
 import json
-import mimetypes
 import re
 from typing import Any
 from urllib.parse import quote
-
-mimetypes.add_type("audio/mp4", ".m4a")
 
 from fastapi import Depends, FastAPI, File, HTTPException, Query, Request, Response, UploadFile
 from fastapi.middleware.gzip import GZipMiddleware
@@ -62,7 +59,6 @@ async def add_security_headers(request: Request, call_next: Any) -> Response:
     response.headers["Content-Security-Policy"] = (
         "default-src 'self'; "
         "img-src 'self' data:; "
-        "media-src 'self' data:; "
         "style-src 'self' 'unsafe-inline'; "
         "script-src 'self' 'unsafe-inline';"
     )
@@ -255,7 +251,6 @@ def _format_public_chapter(
         ch, clean_tags=clean_tags, auto_paragraph=auto_paragraph
     )
     word_count = len(re.sub(r"\s+", "", display_content))
-    music_path = ch.get("music_path") or ""
     return {
         "chapter_id": ch.get("chapter_id"),
         "chapter_order": ch.get("chapter_order", 0),
@@ -267,9 +262,6 @@ def _format_public_chapter(
         "source_url": ch.get("source_url", ""),
         "cover_path": ch.get("cover_path", ""),
         "images": ch.get("images") or [],
-        "music_title": ch.get("music_title", ""),
-        "music_path": music_path,
-        "has_music": bool(music_path),
         "comment_count": comment_count,
         "comments": comments,
         "create_time": ch.get("create_time", 0),
@@ -296,7 +288,6 @@ def _build_article_summary(article: dict[str, Any]) -> dict[str, Any]:
         excerpt = (
             flat[:72].rstrip("，。；：、,. ") + "…" if len(flat) > 72 else flat
         )
-        music_path = ch.get("music_path") or ""
         summary_chapters.append(
             {
                 "chapter_id": ch.get("chapter_id"),
@@ -306,8 +297,6 @@ def _build_article_summary(article: dict[str, Any]) -> dict[str, Any]:
                 "display_title": display_title,
                 "excerpt": excerpt,
                 "word_count": word_count,
-                "has_music": bool(music_path),
-                "music_title": ch.get("music_title", ""),
                 "comment_count": comment_counts.get(ch["aweme_id"], 0),
                 "create_time": ch.get("create_time", 0),
                 "loaded": False,
@@ -396,15 +385,6 @@ def api_list_articles(request: Request) -> Response:
             else:
                 excerpt = flat
 
-        has_music = any(bool(ch.get("music_path")) for ch in chs)
-        music_title = next(
-            (ch.get("music_title", "").strip() for ch in chs if ch.get("music_path") and (ch.get("music_title") or "").strip()),
-            "",
-        ) or next(
-            ((ch.get("music_title") or "").strip() for ch in chs if (ch.get("music_title") or "").strip()),
-            "",
-        )
-
         if not a.get("cover_path") and chs:
             first_ch = chs[0]
             fallback_cover = first_ch.get("cover_path") or (
@@ -416,8 +396,6 @@ def api_list_articles(request: Request) -> Response:
         a["word_count"] = word_count
         a["read_minutes"] = read_minutes
         a["excerpt"] = excerpt
-        a["music_title"] = music_title
-        a["has_music"] = has_music
 
     return _json_cached_response(request, {"articles": articles})
 
@@ -496,7 +474,7 @@ def backstage_index() -> FileResponse:
 
 @app.get("/api/admin/session")
 def api_admin_session(username: str = Depends(security.require_admin)) -> dict[str, Any]:
-    return {"authenticated": True, "username": username}
+    return {"authenticated": True, "username": username, "scraper_enabled": True}
 
 
 @app.post("/api/admin/login")

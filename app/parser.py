@@ -2,10 +2,7 @@
 
 import base64
 import html
-import json
 import re
-from collections import Counter
-from pathlib import Path
 from typing import Any
 
 from app.config import MEDIA_DIR
@@ -150,11 +147,6 @@ def export_markdown(article: dict[str, Any]) -> str:
         ch_body = format_chapter_text(ch, clean_tags=clean_tags, auto_paragraph=auto_paragraph)
         if len(chapters) > 1:
             parts.append(f"\n## {idx}. {ch_title}\n")
-        if ch.get("music_title"):
-            music_info = ch["music_title"]
-            if ch.get("music_author"):
-                music_info += f" - {ch['music_author']}"
-            parts.append(f"*背景音乐：{music_info}*\n")
         cover_src = ch.get("cover_path") or (ch.get("images")[0] if ch.get("images") else "")
         if cover_src:
             parts.append(f"\n![封面]({cover_src})\n")
@@ -190,29 +182,19 @@ def _file_to_data_uri(
         ".jpeg": "image/jpeg",
         ".png": "image/png",
         ".webp": "image/webp",
-        ".mp3": "audio/mpeg",
-        ".m4a": "audio/mp4",
-        ".mp4": "audio/mp4",
-        ".ogg": "audio/ogg",
-        ".opus": "audio/opus",
     }.get(suffix, "application/octet-stream")
     data = base64.b64encode(fpath.read_bytes()).decode("ascii")
     return f"data:{mime};base64,{data}"
 
 
 def export_standalone_html(article: dict[str, Any]) -> str:
-    """Render a self-contained HTML article with inline cover and audio BGM player."""
+    """Render a self-contained HTML article with inline cover images."""
     clean_tags = bool(article.get("clean_tags", True))
     auto_paragraph = bool(article.get("auto_paragraph", True))
     paragraph_indent = bool(article.get("paragraph_indent", False))
     chapters = article.get("chapters", [])
 
-    music_counts = Counter(
-        ch.get("music_path", "") for ch in chapters if ch.get("music_path")
-    )
     media_budget = {"used": 0, "limit": MAX_INLINE_MEDIA_BYTES}
-    shared_bgm_keys: dict[str, str] = {}
-    shared_bgm_data: dict[str, str] = {}
     chapter_blocks: list[str] = []
     for idx, ch in enumerate(chapters, start=1):
         ch_title = html.escape(format_chapter_title(ch))
@@ -224,45 +206,9 @@ def export_standalone_html(article: dict[str, Any]) -> str:
         cover_uri = _file_to_data_uri(cover_src, budget=media_budget)
         cover_html = f'<img class="cover" src="{cover_uri}" alt="封面" />' if cover_uri else ""
 
-        music_path = ch.get("music_path", "")
-        music_label = html.escape(ch.get("music_title") or "原声背景音乐")
-        if music_path and music_counts[music_path] >= 2:
-            key = shared_bgm_keys.get(music_path)
-            if key is None:
-                uri = _file_to_data_uri(music_path, budget=media_budget)
-                if uri:
-                    key = f"m{len(shared_bgm_keys)}"
-                    shared_bgm_keys[music_path] = key
-                    shared_bgm_data[key] = uri
-            audio_html = (
-                f'<div class="audio-box"><span>🎵 {music_label}</span>'
-                f'<audio controls preload="none" data-bgm-key="{key}"></audio></div>'
-                if key is not None
-                else ""
-            )
-        else:
-            music_uri = _file_to_data_uri(music_path, budget=media_budget)
-            audio_html = (
-                f'<div class="audio-box"><span>🎵 {music_label}</span>'
-                f'<audio controls preload="none" src="{music_uri}"></audio></div>'
-                if music_uri
-                else ""
-            )
-
         heading = f"<h2>{idx}. {ch_title}</h2>" if len(chapters) > 1 else ""
         chapter_blocks.append(
-            f'<section class="chapter">{heading}{audio_html}{cover_html}<div class="prose">{paragraphs}</div></section>'
-        )
-
-    shared_bgm_script = ""
-    if shared_bgm_data:
-        safe_json = json.dumps(shared_bgm_data).replace("<", "\\u003c")
-        shared_bgm_script = (
-            f"\n<script>\n"
-            f"(function(){{const bgm={safe_json};"
-            f"document.querySelectorAll('audio[data-bgm-key]').forEach(function(el){{"
-            f"const u=bgm[el.dataset.bgmKey];if(u)el.src=u;}});}})();\n"
-            f"</script>"
+            f'<section class="chapter">{heading}{cover_html}<div class="prose">{paragraphs}</div></section>'
         )
 
     title = html.escape(article["title"])
@@ -283,8 +229,8 @@ def export_standalone_html(article: dict[str, Any]) -> str:
   .chapter {{ margin-top: 36px; padding-top: 28px; border-top: 1px solid #eee9e2; }}
   .chapter:first-of-type {{ margin-top: 0; padding-top: 0; border-top: none; }}
   .cover {{ width: 100%; max-height: 420px; object-fit: cover; border-radius: 12px; margin: 16px 0; }}
-  .audio-box {{ display: flex; align-items: center; justify-content: space-between; gap: 12px; background: #f6f2eb; padding: 10px 14px; border-radius: 10px; margin: 12px 0; flex-wrap: wrap; }}
-  .prose p {{ margin: 0 0 1.1em; font-size: 1.06rem; {'text-indent: 2em;' if paragraph_indent else ''} }}
+  .prose p {{ margin: 0 0 {'0.55em' if paragraph_indent else '0.85em'}; font-size: 1.06rem; {'text-indent: 2em;' if paragraph_indent else ''} }}
+  .prose p:last-child {{ margin-bottom: 0; }}
   .gallery {{ display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px; margin-top: 16px; }}
   .note-img {{ width: 100%; border-radius: 10px; }}
 </style>
@@ -294,6 +240,6 @@ def export_standalone_html(article: dict[str, Any]) -> str:
   <h1>{title}</h1>
   <div class="meta">{f"作者：{author}" if author else ""}{f" · {subtitle}" if subtitle else ""}</div>
   {"".join(chapter_blocks)}
-</main>{shared_bgm_script}
+</main>
 </body>
 </html>"""

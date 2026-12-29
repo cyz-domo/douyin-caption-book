@@ -9,6 +9,7 @@ const state = {
   managingArticle: null,
   selectedChapterIds: new Set(),
   selectedAddWorkIds: new Set(),
+  scraperEnabled: true,
 };
 
 async function api(url, options = {}) {
@@ -32,16 +33,46 @@ function showLoginGate() {
   document.getElementById("adminShell").classList.add("hidden");
 }
 
+function applyCapabilities() {
+  const localEnabled = state.scraperEnabled !== false;
+  const localImportGrid = document.getElementById("localImportGrid");
+  const cloudSyncGuide = document.getElementById("cloudSyncGuide");
+  const douyinAuthCard = document.getElementById("douyinAuthCard");
+  const batchCommentsBtn = document.getElementById("batchCommentsBtn");
+  const batchChapCommentsBtn = document.getElementById("batchChapCommentsBtn");
+  const commentsScrapeRow = document.getElementById("commentsScrapeRow");
+  const cloudSyncCmd = document.getElementById("cloudSyncCmd");
+
+  if (localImportGrid) localImportGrid.classList.toggle("hidden", !localEnabled);
+  if (cloudSyncGuide) cloudSyncGuide.classList.toggle("hidden", localEnabled);
+  if (douyinAuthCard) douyinAuthCard.classList.toggle("hidden", !localEnabled);
+  if (batchCommentsBtn) batchCommentsBtn.classList.toggle("hidden", !localEnabled);
+  if (batchChapCommentsBtn) batchChapCommentsBtn.classList.toggle("hidden", !localEnabled);
+  if (commentsScrapeRow) commentsScrapeRow.classList.toggle("hidden", !localEnabled);
+  if (!localEnabled && cloudSyncCmd) {
+    cloudSyncCmd.textContent = `python cli.py sync --server ${window.location.origin} --token <你的API_TOKEN>`;
+  }
+}
+
 function showAdminShell() {
   document.getElementById("loginGate").classList.add("hidden");
   document.getElementById("adminShell").classList.remove("hidden");
-  refreshDouyinAuth();
+  applyCapabilities();
+  if (state.scraperEnabled) {
+    refreshDouyinAuth();
+  } else {
+    const activeTab = document.querySelector(".tab-panel.active");
+    if (activeTab && activeTab.id === "tab-import") {
+      switchAdminTab("articles");
+    }
+  }
   refreshApiTokenStatus();
 }
 
 async function checkAdminSession() {
   try {
-    await api("/api/admin/session");
+    const data = await api("/api/admin/session");
+    state.scraperEnabled = data.scraper_enabled !== false;
     showAdminShell();
   } catch {
     showLoginGate();
@@ -59,6 +90,8 @@ async function submitAdminLogin() {
       body: JSON.stringify({ username, password }),
     });
     document.getElementById("loginPassword").value = "";
+    const sess = await api("/api/admin/session").catch(() => ({ scraper_enabled: true }));
+    state.scraperEnabled = sess.scraper_enabled !== false;
     showAdminShell();
   } catch (err) {
     errEl.textContent = err.message;
@@ -83,7 +116,10 @@ function switchAdminTab(tab) {
   });
   if (tab === "works") loadWorks();
   if (tab === "articles") loadAdminArticles();
-  if (tab === "security") { refreshDouyinAuth(); refreshApiTokenStatus(); }
+  if (tab === "security") {
+    if (state.scraperEnabled) refreshDouyinAuth();
+    refreshApiTokenStatus();
+  }
 }
 
 function showImportStatus(msg, type = "info") {
@@ -99,7 +135,7 @@ async function scrapeSingleWork() {
   const btn = document.getElementById("scrapeWorkBtn");
   btn.disabled = true;
   btn.textContent = "采集中...";
-  showImportStatus("正在解析作品、封面图与背景音乐，请稍候...", "info");
+  showImportStatus("正在解析作品与封面图，请稍候...", "info");
   try {
     const res = await api("/api/scrape/work", {
       method: "POST",
@@ -204,7 +240,7 @@ function renderWorks() {
           <div class="work-info">
             <div class="work-title">${escapeHtml(w.title)}</div>
             <div class="work-snippet">${escapeHtml(w.raw_desc || "")}</div>
-            <div class="work-sub">${escapeHtml(w.author_name || "未知作者")} · ${dateStr} · ${(w.raw_desc || "").trim().length} 字 · ${w.music_title ? "🎵 " + escapeHtml(w.music_title) : "无音乐"} · 💬 ${w.comment_count || 0} 条评论</div>
+            <div class="work-sub">${escapeHtml(w.author_name || "未知作者")} · ${dateStr} · ${(w.raw_desc || "").trim().length} 字 · 💬 ${w.comment_count || 0} 条评论</div>
           </div>
           <div class="row-actions">
             ${/^https?:\/\//i.test(w.source_url || "") ? `<a class="btn btn-outline btn-sm" href="${escapeHtml(w.source_url)}" target="_blank" rel="noopener noreferrer">原作品 ↗</a>` : ""}

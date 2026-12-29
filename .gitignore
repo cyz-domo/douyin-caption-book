@@ -17,3 +17,12 @@ douyin_auth_state.json
 Thumbs.db
 .vscode/
 .idea/
+
+# Cloudflare Worker build & secrets
+.wrangler/
+worker/node_modules/
+worker/.cloudflare/
+worker/dist/
+worker/public/
+worker/.secrets.json
+worker/.dev.vars
