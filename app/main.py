@@ -339,6 +339,20 @@ def _hydrate_article(article: dict[str, Any]) -> dict[str, Any]:
 
 # ---------- Public Frontstage Routes ----------
 
+@app.get("/sw.js")
+def service_worker() -> FileResponse:
+    return FileResponse(
+        STATIC_DIR / "sw.js",
+        media_type="application/javascript",
+        headers={"Service-Worker-Allowed": "/", "Cache-Control": "no-cache"},
+    )
+
+
+@app.get("/favicon.ico")
+def favicon() -> FileResponse:
+    return FileResponse(STATIC_DIR / "favicon.svg", media_type="image/svg+xml")
+
+
 @app.get("/")
 def frontstage_index(request: Request) -> Response:
     body, etag, css_url, js_url = _render_frontstage_html()

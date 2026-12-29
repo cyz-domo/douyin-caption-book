@@ -4,7 +4,11 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <meta name="color-scheme" content="light dark" />
+  <meta name="theme-color" content="#b84a27" />
   <title>抖音简介书</title>
+  <link rel="icon" type="image/svg+xml" href="/static/favicon.svg" />
+  <link rel="apple-touch-icon" href="/static/favicon.svg" />
+  <link rel="manifest" href="/static/manifest.json" />
   <link rel="stylesheet" href="/static/reader.css" />
   <link rel="preload" href="/api/articles" as="fetch" crossorigin />
 </head>
@@ -368,5 +372,10 @@
   </button>
 
   <script src="/static/reader.js" defer></script>
+  <script>
+    if ("serviceWorker" in navigator) {
+      window.addEventListener("load", () => navigator.serviceWorker.register("/sw.js").catch(() => {}));
+    }
+  </script>
 </body>
 </html>

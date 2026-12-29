@@ -1,0 +1,18 @@
+{
+  "name": "抖音简介书",
+  "short_name": "简介书",
+  "description": "简介成文 · 声画同阅",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#f6f3ed",
+  "theme_color": "#b84a27",
+  "icons": [
+    {
+      "src": "/static/favicon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}
