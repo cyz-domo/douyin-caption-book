@@ -17,9 +17,10 @@ function sha256Short(content) {
 rmSync(publicDir, { recursive: true, force: true });
 mkdirSync(publicStaticDir, { recursive: true });
 
-for (const asset of ["reader.css", "reader.js", "style.css", "admin.js"]) {
+for (const asset of ["reader.css", "reader.js", "style.css", "admin.js", "favicon.svg", "manifest.json"]) {
 	cpSync(resolve(sourceStaticDir, asset), resolve(publicStaticDir, asset));
 }
+cpSync(resolve(sourceStaticDir, "sw.js"), resolve(publicDir, "sw.js"));
 
 const cssHash = sha256Short(readFileSync(resolve(sourceStaticDir, "reader.css")));
 const jsHash = sha256Short(readFileSync(resolve(sourceStaticDir, "reader.js")));
@@ -54,6 +55,10 @@ const headersFile = `/*
 
 /admin.html
   Cache-Control: no-store
+
+/sw.js
+  Cache-Control: no-cache
+  Service-Worker-Allowed: /
 
 /static/*
   Cache-Control: public, max-age=3600, stale-while-revalidate=86400
