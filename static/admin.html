@@ -133,10 +133,11 @@
             <p class="muted"><strong>服务器部署导入：</strong>将本地导出的 <code>douyin_auth_state.json</code> 直接上传导入，或粘贴 <code>Cookie</code>：</p>
             <div class="options-row">
               <input id="authStateFile" type="file" accept=".json,application/json" />
-              <button class="btn btn-secondary btn-sm" onclick="importDouyinStateFile()">导入登录态文件</button>
+              <button id="importStateBtn" class="btn btn-secondary btn-sm" onclick="importDouyinStateFile()">导入登录态文件</button>
             </div>
             <textarea id="cookieInput" class="textarea" rows="3" style="margin-top:12px;" placeholder="或者粘贴包含 sessionid=... 的完整 Cookie 字符串"></textarea>
-            <button class="btn btn-outline btn-block" onclick="importDouyinCookie()">仅导入 Cookie 字符串</button>
+            <button id="importCookieBtn" class="btn btn-outline btn-block" onclick="importDouyinCookie()">仅导入 Cookie 字符串</button>
+            <div id="douyinAuthStatus" class="status-banner hidden"></div>
           </div>
 
           <div class="panel-card">

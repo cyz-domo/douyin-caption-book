@@ -418,10 +418,19 @@ function exportDouyinState() {
 
 async function importDouyinStateFile() {
   const fileInput = document.getElementById("authStateFile");
-  const statusEl = document.getElementById("secStatus");
+  const statusEl = document.getElementById("douyinAuthStatus");
+  const btn = document.getElementById("importStateBtn");
   if (!fileInput.files || !fileInput.files.length) {
-    return alert("请先选择导出的 douyin_auth_state.json 文件");
+    statusEl.textContent = "请先点击「选择文件」选中导出的 douyin_auth_state.json";
+    statusEl.className = "status-banner error";
+    statusEl.classList.remove("hidden");
+    return;
   }
+  btn.disabled = true;
+  btn.textContent = "导入中...";
+  statusEl.textContent = "正在写入登录态到服务器持久化目录，请稍候...";
+  statusEl.className = "status-banner";
+  statusEl.classList.remove("hidden");
   const form = new FormData();
   form.append("file", fileInput.files[0]);
   try {
@@ -431,12 +440,13 @@ async function importDouyinStateFile() {
     fileInput.value = "";
     statusEl.textContent = "登录态文件导入成功，已写入服务器持久化浏览器目录！";
     statusEl.className = "status-banner success";
-    statusEl.classList.remove("hidden");
     await refreshDouyinAuth();
   } catch (err) {
     statusEl.textContent = err.message;
     statusEl.className = "status-banner error";
-    statusEl.classList.remove("hidden");
+  } finally {
+    btn.disabled = false;
+    btn.textContent = "导入登录态文件";
   }
 }
 

@@ -10,8 +10,8 @@ from urllib.parse import unquote
 import httpx
 from playwright.async_api import Response, async_playwright
 
+from app import media
 from app.config import (
-    AUDIO_DIR,
     BROWSER_PROFILE_DIR,
     COVERS_DIR,
     IMAGES_DIR,
@@ -173,6 +173,9 @@ async def import_douyin_auth_state(state_data: dict[str, Any]) -> dict[str, Any]
     if not _has_session_cookie(cookies):
         raise ValueError("登录态文件中缺少 sessionid，请重新从已登录环境导出")
 
+    allowed_keys = {"name", "value", "domain", "path", "expires", "httpOnly", "secure", "sameSite"}
+    clean_cookies = [{k: v for k, v in c.items() if k in allowed_keys} for c in cookies]
+
     BROWSER_PROFILE_DIR.mkdir(parents=True, exist_ok=True)
     async with _profile_lock:
         async with async_playwright() as p:
@@ -182,16 +185,19 @@ async def import_douyin_auth_state(state_data: dict[str, Any]) -> dict[str, Any]
                 user_agent=DEFAULT_UA,
                 args=["--disable-blink-features=AutomationControlled"],
             )
-            await context.add_cookies(cookies)
-            # Restore douyin.com localStorage entries if present
+            await context.add_cookies(clean_cookies)
+            # Restore douyin.com localStorage entries if present (best-effort, fast)
             for origin in state_data.get("origins") or []:
                 if "douyin.com" in (origin.get("origin") or "") and origin.get("localStorage"):
-                    page = context.pages[0] if context.pages else await context.new_page()
-                    await page.goto(origin["origin"], wait_until="domcontentloaded", timeout=15000)
-                    await page.evaluate(
-                        "(items) => { for (const it of items) localStorage.setItem(it.name, it.value); }",
-                        origin["localStorage"],
-                    )
+                    try:
+                        page = context.pages[0] if context.pages else await context.new_page()
+                        await page.goto(origin["origin"], wait_until="commit", timeout=8000)
+                        await page.evaluate(
+                            "(items) => { for (const it of items) localStorage.setItem(it.name, it.value); }",
+                            origin["localStorage"],
+                        )
+                    except Exception:
+                        pass
                     break
             await context.close()
     LOGIN_MARKER_PATH.write_text("ok", encoding="utf-8")
@@ -298,17 +304,25 @@ def _find_aweme_in_nested(obj: Any, target_id: str = "") -> dict[str, Any] | Non
     return None
 
 
-async def _download_file(client: httpx.AsyncClient, url: str, dest: Path) -> bool:
-    """Download a remote media URL to a local path with Douyin headers."""
+async def _download_bytes(client: httpx.AsyncClient, url: str) -> bytes | None:
+    """Download a remote media URL and return its bytes if valid."""
     if not url:
-        return False
+        return None
     try:
         resp = await client.get(url, follow_redirects=True)
         if resp.status_code == 200 and len(resp.content) > 256:
-            dest.write_bytes(resp.content)
-            return True
+            return resp.content
     except Exception:
-        return False
+        return None
+    return None
+
+
+async def _download_file(client: httpx.AsyncClient, url: str, dest: Path) -> bool:
+    """Download a remote media URL to a local path with Douyin headers."""
+    data = await _download_bytes(client, url)
+    if data:
+        dest.write_bytes(data)
+        return True
     return False
 
 
@@ -337,9 +351,9 @@ async def download_work_media(work: dict[str, Any]) -> dict[str, Any]:
                 ext = ".mp3"
             else:
                 ext = ".mp4"
-            dest = AUDIO_DIR / f"{aweme_id}{ext}"
-            if await _download_file(client, work["music_url"], dest):
-                music_path = f"/media/audio/{aweme_id}{ext}"
+            raw_audio = await _download_bytes(client, work["music_url"])
+            if raw_audio:
+                music_path = await asyncio.to_thread(media.store_audio_bytes, raw_audio, ext)
 
         for idx, img_url in enumerate(work.get("image_urls") or []):
             dest = IMAGES_DIR / f"{aweme_id}_{idx}.jpg"
