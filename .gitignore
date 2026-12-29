@@ -1,0 +1,19 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+venv/
+
+# Runtime data, database, media, auth secrets
+data/
+.env
+*.db
+*.sqlite
+douyin_auth_state.json
+
+# OS / IDE
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

@@ -1,0 +1,492 @@
+const state = {
+  works: [],
+  articles: [],
+  selectedWorkIds: new Set(),
+  mergeOrderIds: [],
+  editingAwemeId: null,
+};
+
+async function api(url, options = {}) {
+  const res = await fetch(url, {
+    headers: { "Content-Type": "application/json", ...(options.headers || {}) },
+    ...options,
+  });
+  const data = await res.json().catch(() => ({}));
+  if (res.status === 401 && !url.includes("/api/admin/login")) {
+    showLoginGate();
+    throw new Error(data.detail || "登录已过期");
+  }
+  if (!res.ok) {
+    throw new Error(data.detail || `请求失败 (${res.status})`);
+  }
+  return data;
+}
+
+function showLoginGate() {
+  document.getElementById("loginGate").classList.remove("hidden");
+  document.getElementById("adminShell").classList.add("hidden");
+}
+
+function showAdminShell() {
+  document.getElementById("loginGate").classList.add("hidden");
+  document.getElementById("adminShell").classList.remove("hidden");
+  refreshDouyinAuth();
+}
+
+async function checkAdminSession() {
+  try {
+    await api("/api/admin/session");
+    showAdminShell();
+  } catch {
+    showLoginGate();
+  }
+}
+
+async function submitAdminLogin() {
+  const username = document.getElementById("loginUsername").value.trim();
+  const password = document.getElementById("loginPassword").value;
+  const errEl = document.getElementById("loginError");
+  errEl.classList.add("hidden");
+  try {
+    await api("/api/admin/login", {
+      method: "POST",
+      body: JSON.stringify({ username, password }),
+    });
+    document.getElementById("loginPassword").value = "";
+    showAdminShell();
+  } catch (err) {
+    errEl.textContent = err.message;
+    errEl.classList.remove("hidden");
+  }
+}
+
+document.getElementById("loginPassword").addEventListener("keydown", (e) => {
+  if (e.key === "Enter") submitAdminLogin();
+});
+
+async function adminLogout() {
+  await api("/api/admin/logout", { method: "POST" });
+  showLoginGate();
+}
+
+function switchAdminTab(tab) {
+  document.querySelectorAll(".tab-panel").forEach((el) => el.classList.remove("active"));
+  document.getElementById(`tab-${tab}`).classList.add("active");
+  document.querySelectorAll(".nav-btn").forEach((btn) => {
+    btn.classList.toggle("active", btn.dataset.tab === tab);
+  });
+  if (tab === "works") loadWorks();
+  if (tab === "articles") loadAdminArticles();
+  if (tab === "security") refreshDouyinAuth();
+}
+
+function showImportStatus(msg, type = "info") {
+  const el = document.getElementById("importStatus");
+  el.textContent = msg;
+  el.className = `status-banner ${type}`;
+  el.classList.remove("hidden");
+}
+
+async function scrapeSingleWork() {
+  const input = document.getElementById("workInput").value.trim();
+  if (!input) return alert("请先粘贴抖音作品链接或分享口令");
+  const btn = document.getElementById("scrapeWorkBtn");
+  btn.disabled = true;
+  btn.textContent = "采集中...";
+  showImportStatus("正在解析作品、封面图与背景音乐，请稍候...", "info");
+  try {
+    const res = await api("/api/scrape/work", {
+      method: "POST",
+      body: JSON.stringify({
+        input,
+        auto_create_article: true,
+        clean_tags: document.getElementById("optCleanTags").checked,
+        auto_paragraph: document.getElementById("optAutoParagraph").checked,
+        paragraph_indent: document.getElementById("optIndent").checked,
+      }),
+    });
+    document.getElementById("workInput").value = "";
+    showImportStatus(`采集并发布成功：《${res.work.title}》`, "success");
+  } catch (err) {
+    showImportStatus(`采集失败：${err.message}`, "error");
+  } finally {
+    btn.disabled = false;
+    btn.textContent = "采集并发布文章";
+  }
+}
+
+async function scrapeAuthorWorks() {
+  const input = document.getElementById("authorInput").value.trim();
+  if (!input) return alert("请输入作者主页链接或 sec_user_id");
+  const maxItems = parseInt(document.getElementById("authorMaxItems").value, 10);
+  const btn = document.getElementById("scrapeAuthorBtn");
+  btn.disabled = true;
+  btn.textContent = "批量采集中...";
+  showImportStatus("正在抓取作者主页作品列表，请耐心等待...", "info");
+  try {
+    const res = await api("/api/scrape/author", {
+      method: "POST",
+      body: JSON.stringify({ input, max_items: maxItems }),
+    });
+    showImportStatus(`成功采集 ${res.count} 个作品到素材库！`, "success");
+    switchAdminTab("works");
+  } catch (err) {
+    showImportStatus(`采集失败：${err.message}`, "error");
+  } finally {
+    btn.disabled = false;
+    btn.textContent = "批量采集到素材库";
+  }
+}
+
+/* 素材库管理 */
+async function loadWorks() {
+  const data = await api("/api/works");
+  state.works = data.works || [];
+  const authorSelect = document.getElementById("authorFilter");
+  const prev = authorSelect.value;
+  const authors = new Map();
+  state.works.forEach((w) => {
+    if (w.author_id) authors.set(w.author_id, w.author_name || w.author_id);
+  });
+  authorSelect.innerHTML = `<option value="">全部作者</option>`;
+  authors.forEach((name, id) => {
+    const opt = document.createElement("option");
+    opt.value = id;
+    opt.textContent = name;
+    authorSelect.appendChild(opt);
+  });
+  authorSelect.value = prev;
+  renderWorks();
+}
+
+function getFilteredSortedWorks() {
+  const q = (document.getElementById("worksSearch").value || "").trim().toLowerCase();
+  const authorId = document.getElementById("authorFilter").value;
+  const sort = document.getElementById("worksSort").value;
+  const list = state.works.filter(
+    (w) =>
+      (!authorId || w.author_id === authorId) &&
+      (!q || (w.title || "").toLowerCase().includes(q) || (w.raw_desc || "").toLowerCase().includes(q))
+  );
+  list.sort((a, b) => (sort === "time_asc" ? a.create_time - b.create_time : b.create_time - a.create_time));
+  return list;
+}
+
+function renderWorks() {
+  const list = getFilteredSortedWorks();
+  const container = document.getElementById("worksList");
+  if (!list.length) {
+    container.innerHTML = `<div class="panel-card"><p class="muted">暂无匹配的素材。</p></div>`;
+    updateSelectedCount();
+    return;
+  }
+  container.innerHTML = list
+    .map((w) => {
+      const checked = state.selectedWorkIds.has(w.aweme_id) ? "checked" : "";
+      const thumb = w.cover_path
+        ? `<img class="work-thumb" src="${w.cover_path}" alt="封面" />`
+        : `<div class="work-thumb"></div>`;
+      const dateStr = w.create_time ? new Date(w.create_time * 1000).toLocaleDateString("zh-CN") : "";
+      return `
+        <div class="work-row">
+          <input type="checkbox" ${checked} onchange="toggleWorkSelect('${w.aweme_id}', this.checked)" />
+          ${thumb}
+          <div class="work-info">
+            <div class="work-title">${escapeHtml(w.title)}</div>
+            <div class="work-snippet">${escapeHtml(w.raw_desc || "")}</div>
+            <div class="work-sub">${escapeHtml(w.author_name || "未知作者")} · ${dateStr} · ${w.music_title ? "🎵 " + escapeHtml(w.music_title) : "无音乐"}</div>
+          </div>
+          <div class="row-actions">
+            ${/^https?:\/\//i.test(w.source_url || "") ? `<a class="btn btn-outline btn-sm" href="${escapeHtml(w.source_url)}" target="_blank" rel="noopener noreferrer">原作品 ↗</a>` : ""}
+            <button class="btn btn-outline btn-sm" onclick="openEditWorkModal('${w.aweme_id}')">编辑</button>
+            <button class="btn btn-outline btn-sm" onclick="createSingleFromWork('${w.aweme_id}')">发布单篇</button>
+            <button class="btn btn-danger btn-sm" onclick="deleteWorkItem('${w.aweme_id}')">删除</button>
+          </div>
+        </div>`;
+    })
+    .join("");
+  updateSelectedCount();
+}
+
+function toggleWorkSelect(id, checked) {
+  if (checked) state.selectedWorkIds.add(id);
+  else state.selectedWorkIds.delete(id);
+  updateSelectedCount();
+}
+
+function toggleSelectAllWorks() {
+  const visible = getFilteredSortedWorks();
+  const allSelected = visible.length && visible.every((w) => state.selectedWorkIds.has(w.aweme_id));
+  visible.forEach((w) => {
+    if (allSelected) state.selectedWorkIds.delete(w.aweme_id);
+    else state.selectedWorkIds.add(w.aweme_id);
+  });
+  renderWorks();
+}
+
+function updateSelectedCount() {
+  const c = state.selectedWorkIds.size;
+  document.getElementById("selectedCount").textContent = c;
+  document.getElementById("mergeBtn").disabled = c === 0;
+}
+
+function openEditWorkModal(awemeId) {
+  const w = state.works.find((x) => x.aweme_id === awemeId);
+  if (!w) return;
+  state.editingAwemeId = awemeId;
+  document.getElementById("editWorkTitle").value = w.title || "";
+  document.getElementById("editWorkAuthor").value = w.author_name || "";
+  document.getElementById("editWorkDesc").value = w.raw_desc || "";
+  document.getElementById("editWorkModal").classList.remove("hidden");
+}
+
+function closeEditWorkModal() {
+  state.editingAwemeId = null;
+  document.getElementById("editWorkModal").classList.add("hidden");
+}
+
+async function saveEditWork() {
+  if (!state.editingAwemeId) return;
+  await api(`/api/works/${state.editingAwemeId}`, {
+    method: "PATCH",
+    body: JSON.stringify({
+      title: document.getElementById("editWorkTitle").value.trim(),
+      author_name: document.getElementById("editWorkAuthor").value.trim(),
+      raw_desc: document.getElementById("editWorkDesc").value,
+    }),
+  });
+  closeEditWorkModal();
+  await loadWorks();
+}
+
+async function deleteWorkItem(awemeId) {
+  if (!confirm("确定删除该素材吗？（若已被文章引用也会同步移除）")) return;
+  await api(`/api/works/${awemeId}`, { method: "DELETE" });
+  state.selectedWorkIds.delete(awemeId);
+  await loadWorks();
+}
+
+async function createSingleFromWork(awemeId) {
+  const w = state.works.find((x) => x.aweme_id === awemeId);
+  if (!w) return;
+  await api("/api/articles", {
+    method: "POST",
+    body: JSON.stringify({
+      title: w.title,
+      author_name: w.author_name || "",
+      aweme_ids: [awemeId],
+    }),
+  });
+  alert(`已发布到前台：《${w.title}》`);
+}
+
+function openMergeModal() {
+  const visible = getFilteredSortedWorks();
+  const selected = visible.filter((w) => state.selectedWorkIds.has(w.aweme_id));
+  state.mergeOrderIds = selected.map((w) => w.aweme_id);
+  const firstAuthor = selected[0]?.author_name || "";
+  document.getElementById("mergeTitle").value = firstAuthor ? `${firstAuthor} · 作品合集` : "抖音作品合集";
+  document.getElementById("mergeSubtitle").value = `共 ${selected.length} 篇`;
+  renderMergeOrderList();
+  document.getElementById("mergeModal").classList.remove("hidden");
+}
+
+function closeMergeModal() {
+  document.getElementById("mergeModal").classList.add("hidden");
+}
+
+function renderMergeOrderList() {
+  const map = new Map(state.works.map((w) => [w.aweme_id, w]));
+  document.getElementById("mergeOrderList").innerHTML = state.mergeOrderIds
+    .map((id, idx) => {
+      const w = map.get(id);
+      return `
+        <div class="merge-order-item">
+          <span>${idx + 1}. ${escapeHtml(w ? w.title : id)}</span>
+          <div>
+            <button class="btn btn-outline btn-sm" onclick="moveMergeItem(${idx}, -1)" ${idx === 0 ? "disabled" : ""}>↑</button>
+            <button class="btn btn-outline btn-sm" onclick="moveMergeItem(${idx}, 1)" ${idx === state.mergeOrderIds.length - 1 ? "disabled" : ""}>↓</button>
+          </div>
+        </div>`;
+    })
+    .join("");
+}
+
+function moveMergeItem(idx, delta) {
+  const target = idx + delta;
+  if (target < 0 || target >= state.mergeOrderIds.length) return;
+  const arr = state.mergeOrderIds;
+  [arr[idx], arr[target]] = [arr[target], arr[idx]];
+  renderMergeOrderList();
+}
+
+async function confirmMergeArticle() {
+  const title = document.getElementById("mergeTitle").value.trim();
+  if (!title) return alert("请输入合集标题");
+  const firstWork = state.works.find((w) => w.aweme_id === state.mergeOrderIds[0]);
+  await api("/api/articles", {
+    method: "POST",
+    body: JSON.stringify({
+      title,
+      subtitle: document.getElementById("mergeSubtitle").value.trim(),
+      author_name: firstWork?.author_name || "",
+      aweme_ids: state.mergeOrderIds,
+      clean_tags: document.getElementById("mergeCleanTags").checked,
+      auto_paragraph: document.getElementById("mergeAutoParagraph").checked,
+      paragraph_indent: document.getElementById("mergeIndent").checked,
+    }),
+  });
+  closeMergeModal();
+  state.selectedWorkIds.clear();
+  await loadWorks();
+  switchAdminTab("articles");
+}
+
+/* 文章管理 */
+async function loadAdminArticles() {
+  const data = await api("/api/articles");
+  state.articles = data.articles || [];
+  const container = document.getElementById("adminArticlesList");
+  if (!state.articles.length) {
+    container.innerHTML = `<div class="panel-card"><p class="muted">暂无已发布文章。</p></div>`;
+    return;
+  }
+  container.innerHTML = state.articles
+    .map(
+      (a) => `
+    <div class="work-row">
+      <div class="work-info">
+        <div class="work-title">${escapeHtml(a.title)}</div>
+        <div class="work-sub">${escapeHtml(a.author_name || "未知作者")} · ${a.chapter_count} 章</div>
+      </div>
+      <div class="row-actions">
+        <label class="checkbox-label"><input type="checkbox" ${a.clean_tags ? "checked" : ""} onchange="toggleArticleOpt(${a.id}, 'clean_tags', this.checked)" /> 去标签</label>
+        <label class="checkbox-label"><input type="checkbox" ${a.auto_paragraph !== 0 ? "checked" : ""} onchange="toggleArticleOpt(${a.id}, 'auto_paragraph', this.checked)" /> 智能分段</label>
+        <a class="btn btn-outline btn-sm" href="/?article=${a.id}" target="_blank">前台预览</a>
+        <button class="btn btn-danger btn-sm" onclick="deleteAdminArticle(${a.id})">删除</button>
+      </div>
+    </div>`
+    )
+    .join("");
+}
+
+async function toggleArticleOpt(id, key, val) {
+  await api(`/api/articles/${id}`, {
+    method: "PATCH",
+    body: JSON.stringify({ [key]: val }),
+  });
+}
+
+async function deleteAdminArticle(id) {
+  if (!confirm("确定删除该文章吗？")) return;
+  await api(`/api/articles/${id}`, { method: "DELETE" });
+  await loadAdminArticles();
+}
+
+/* 安全与抖音登录 */
+async function refreshDouyinAuth() {
+  try {
+    const data = await api("/api/auth/status");
+    const badge = document.getElementById("douyinAuthBadge");
+    badge.textContent = data.logged_in ? "已登录（持久化目录有效）" : "未登录";
+    badge.style.color = data.logged_in ? "#1e7e34" : "#78716a";
+  } catch {}
+}
+
+async function douyinQrLogin() {
+  const btn = document.getElementById("douyinLoginBtn");
+  btn.disabled = true;
+  btn.textContent = "请在弹出窗口扫码...";
+  try {
+    await api("/api/auth/login", { method: "POST" });
+    await refreshDouyinAuth();
+  } finally {
+    btn.disabled = false;
+    btn.textContent = "本地扫码登录抖音";
+  }
+}
+
+async function douyinLogout() {
+  await api("/api/auth/logout", { method: "POST" });
+  await refreshDouyinAuth();
+}
+
+function exportDouyinState() {
+  window.open("/api/auth/export", "_blank");
+}
+
+async function importDouyinStateFile() {
+  const fileInput = document.getElementById("authStateFile");
+  const statusEl = document.getElementById("secStatus");
+  if (!fileInput.files || !fileInput.files.length) {
+    return alert("请先选择导出的 douyin_auth_state.json 文件");
+  }
+  const form = new FormData();
+  form.append("file", fileInput.files[0]);
+  try {
+    const res = await fetch("/api/auth/import", { method: "POST", body: form });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data.detail || `导入失败 (${res.status})`);
+    fileInput.value = "";
+    statusEl.textContent = "登录态文件导入成功，已写入服务器持久化浏览器目录！";
+    statusEl.className = "status-banner success";
+    statusEl.classList.remove("hidden");
+    await refreshDouyinAuth();
+  } catch (err) {
+    statusEl.textContent = err.message;
+    statusEl.className = "status-banner error";
+    statusEl.classList.remove("hidden");
+  }
+}
+
+async function importDouyinCookie() {
+  const cookie = document.getElementById("cookieInput").value.trim();
+  const statusEl = document.getElementById("secStatus");
+  try {
+    await api("/api/auth/cookie", {
+      method: "POST",
+      body: JSON.stringify({ cookie }),
+    });
+    document.getElementById("cookieInput").value = "";
+    statusEl.textContent = "Cookie 导入成功，已写入持久化环境。";
+    statusEl.className = "status-banner success";
+    statusEl.classList.remove("hidden");
+    await refreshDouyinAuth();
+  } catch (err) {
+    statusEl.textContent = err.message;
+    statusEl.className = "status-banner error";
+    statusEl.classList.remove("hidden");
+  }
+}
+
+async function changeAdminPassword() {
+  const old_password = document.getElementById("oldPwd").value;
+  const new_password = document.getElementById("newPwd").value;
+  const statusEl = document.getElementById("secStatus");
+  try {
+    await api("/api/admin/password", {
+      method: "POST",
+      body: JSON.stringify({ old_password, new_password }),
+    });
+    document.getElementById("oldPwd").value = "";
+    document.getElementById("newPwd").value = "";
+    statusEl.textContent = "管理员密码已更新！";
+    statusEl.className = "status-banner success";
+    statusEl.classList.remove("hidden");
+  } catch (err) {
+    statusEl.textContent = err.message;
+    statusEl.className = "status-banner error";
+    statusEl.classList.remove("hidden");
+  }
+}
+
+function escapeHtml(str) {
+  return String(str || "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+}
+
+checkAdminSession();

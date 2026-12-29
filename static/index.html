@@ -1,0 +1,104 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>抖音简介书 · 在线阅读</title>
+  <link rel="stylesheet" href="/static/style.css" />
+</head>
+<body class="theme-paper">
+  <header class="topbar">
+    <div class="topbar-inner">
+      <div class="brand" onclick="backToLibrary()">
+        <span class="brand-icon">📖</span>
+        <div>
+          <div class="brand-name">抖音简介书</div>
+          <div class="brand-sub">简介成文 · 声画同阅</div>
+        </div>
+      </div>
+
+      <div class="topbar-right">
+        <div id="miniPlayer" class="mini-player hidden">
+          <button id="playerToggleBtn" class="icon-btn" title="播放/暂停">▶</button>
+          <div class="player-meta">
+            <div id="playerTitle" class="player-title">未播放音乐</div>
+            <div id="playerSub" class="player-sub">点击文章自动播放 BGM</div>
+          </div>
+          <button id="playerLoopBtn" class="icon-btn active" title="单曲循环">🔁</button>
+          <input id="playerVolume" type="range" min="0" max="1" step="0.05" value="0.8" title="音量" />
+          <audio id="bgmAudio" preload="auto"></audio>
+        </div>
+
+        <a href="/admin" class="btn btn-outline btn-sm">管理后台</a>
+      </div>
+    </div>
+  </header>
+
+  <main class="container">
+    <!-- 前台文章列表 -->
+    <section id="view-library" class="tab-panel active">
+      <div class="section-head">
+        <div>
+          <h1>文库阅读</h1>
+          <p class="muted">点击任意文章卡片即可进入沉浸阅读，并自动播放该作品的背景音乐</p>
+        </div>
+        <div class="toolbar">
+          <input id="searchInput" class="input search-input" type="search" placeholder="搜索文章标题或作者..." oninput="renderArticles()" />
+        </div>
+      </div>
+      <div id="articlesGrid" class="card-grid"></div>
+    </section>
+
+    <!-- 前台阅读器 -->
+    <section id="view-reader" class="tab-panel">
+      <div class="reader-topbar">
+        <button class="btn btn-outline btn-sm" onclick="backToLibrary()">← 返回文库</button>
+        <div class="reader-actions">
+          <div class="typo-controls">
+            <button class="btn btn-outline btn-sm" onclick="changeFontSize(-1)" title="减小字号">A-</button>
+            <button class="btn btn-outline btn-sm" onclick="changeFontSize(1)" title="增大字号">A+</button>
+            <select id="themeSelect" class="select" onchange="changeTheme(this.value)" title="阅读主题">
+              <option value="paper">暖纸</option>
+              <option value="green">护眼绿</option>
+              <option value="dark">夜间</option>
+            </select>
+            <label class="checkbox-label"><input type="checkbox" id="indentToggle" onchange="toggleIndent()" /> 首行缩进</label>
+          </div>
+          <button class="btn btn-outline btn-sm" onclick="exportCurrentArticle('md')">导出 Markdown</button>
+          <button class="btn btn-outline btn-sm" onclick="exportCurrentArticle('html')">导出独立 HTML</button>
+        </div>
+      </div>
+
+      <div class="reader-layout">
+        <aside id="chapterSidebar" class="chapter-sidebar hidden">
+          <div class="sidebar-title">目录章节</div>
+          <div id="chapterNavList" class="chapter-nav-list"></div>
+        </aside>
+
+        <article class="reader-paper">
+          <h1 id="readerTitle" class="reader-title"></h1>
+          <div id="readerMeta" class="reader-meta"></div>
+
+          <div id="chapterHeader" class="chapter-header hidden">
+            <h2 id="chapterTitle"></h2>
+            <div class="chapter-pager">
+              <button id="prevChapBtn" class="btn btn-outline btn-sm" onclick="goChapter(-1)">上一章</button>
+              <button id="nextChapBtn" class="btn btn-outline btn-sm" onclick="goChapter(1)">下一章</button>
+            </div>
+          </div>
+
+          <div id="chapterMusicBanner" class="music-banner hidden">
+            <span>🎵 正在播放：<strong id="chapterMusicName"></strong></span>
+            <button class="btn btn-outline btn-sm" onclick="togglePlayPause()">暂停 / 播放</button>
+          </div>
+
+          <img id="readerCover" class="reader-cover hidden" alt="作品封面" />
+          <div id="readerProse" class="reader-prose"></div>
+        </article>
+      </div>
+    </section>
+  </main>
+
+  <script src="/static/reader.js"></script>
+</body>
+</html>

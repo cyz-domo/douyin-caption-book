@@ -1,0 +1,198 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>后台管理 · 抖音简介书</title>
+  <link rel="stylesheet" href="/static/style.css" />
+</head>
+<body class="theme-paper">
+  <!-- 登录门禁 -->
+  <div id="loginGate" class="login-gate">
+    <div class="login-card">
+      <div class="login-brand">🔐 抖音简介书 · 管理后台</div>
+      <p class="muted">请输入管理员账号与密码（连续失败 5 次将自动锁定 15 分钟）</p>
+      <label class="field-label">用户名</label>
+      <input id="loginUsername" class="input" type="text" value="admin" autocomplete="username" />
+      <label class="field-label">密码</label>
+      <input id="loginPassword" class="input" type="password" placeholder="默认密码：admin123456（登录后请修改）" autocomplete="current-password" />
+      <div id="loginError" class="status-banner error hidden"></div>
+      <button id="loginSubmitBtn" class="btn btn-primary btn-block" onclick="submitAdminLogin()">登录后台</button>
+      <div class="login-footer"><a href="/">← 返回前台阅读页</a></div>
+    </div>
+  </div>
+
+  <!-- 后台主界面 -->
+  <div id="adminShell" class="hidden">
+    <header class="topbar">
+      <div class="topbar-inner">
+        <div class="brand">
+          <span class="brand-icon">⚙️</span>
+          <div>
+            <div class="brand-name">抖音简介书 · 管理后台</div>
+            <div class="brand-sub">数据采集 · 素材编辑 · 排版发布</div>
+          </div>
+        </div>
+
+        <nav class="nav-tabs">
+          <button class="nav-btn active" data-tab="import" onclick="switchAdminTab('import')">导入采集</button>
+          <button class="nav-btn" data-tab="works" onclick="switchAdminTab('works')">素材库管理</button>
+          <button class="nav-btn" data-tab="articles" onclick="switchAdminTab('articles')">文章管理</button>
+          <button class="nav-btn" data-tab="security" onclick="switchAdminTab('security')">登录与安全</button>
+        </nav>
+
+        <div class="topbar-right">
+          <a href="/" class="btn btn-outline btn-sm">打开前台阅读</a>
+          <button class="btn btn-outline btn-sm" onclick="adminLogout()">退出后台</button>
+        </div>
+      </div>
+    </header>
+
+    <main class="container">
+      <!-- 导入采集 -->
+      <section id="tab-import" class="tab-panel active">
+        <div class="import-grid">
+          <div class="panel-card">
+            <h2>单作品链接导入</h2>
+            <p class="muted">支持手机分享口令（<code>v.douyin.com</code>）或网页链接（<code>/note/...</code>、<code>/video/...</code>）</p>
+            <textarea id="workInput" class="textarea" rows="4" placeholder="粘贴抖音分享文案或链接..."></textarea>
+            <div class="options-row">
+              <label class="checkbox-label"><input type="checkbox" id="optCleanTags" checked /> 清理末尾 #标签</label>
+              <label class="checkbox-label"><input type="checkbox" id="optAutoParagraph" checked /> 长段落智能分段</label>
+              <label class="checkbox-label"><input type="checkbox" id="optIndent" /> 首行缩进</label>
+            </div>
+            <button id="scrapeWorkBtn" class="btn btn-primary btn-block" onclick="scrapeSingleWork()">采集并发布文章</button>
+          </div>
+
+          <div class="panel-card">
+            <h2>作者主页批量采集</h2>
+            <p class="muted">输入作者主页链接或 <code>sec_user_id</code>（需在「登录与安全」配置抖音登录态）</p>
+            <input id="authorInput" class="input" type="text" placeholder="https://www.douyin.com/user/MS4wLjABAAAA... 或 MS4wLjABAAAA..." />
+            <div class="options-row">
+              <label>最大采集条数：
+                <select id="authorMaxItems" class="select">
+                  <option value="10">10 条</option>
+                  <option value="30" selected>30 条</option>
+                  <option value="50">50 条</option>
+                  <option value="100">100 条</option>
+                </select>
+              </label>
+            </div>
+            <button id="scrapeAuthorBtn" class="btn btn-secondary btn-block" onclick="scrapeAuthorWorks()">批量采集到素材库</button>
+          </div>
+        </div>
+        <div id="importStatus" class="status-banner hidden"></div>
+      </section>
+
+      <!-- 素材库管理 -->
+      <section id="tab-works" class="tab-panel">
+        <div class="section-head">
+          <div>
+            <h1>素材库管理</h1>
+            <p class="muted">支持编辑作品标题、作者与正文简介，或勾选多个作品合并为连载合集</p>
+          </div>
+          <div class="toolbar">
+            <input id="worksSearch" class="input search-input" type="search" placeholder="搜索素材..." oninput="renderWorks()" />
+            <select id="authorFilter" class="select" onchange="renderWorks()">
+              <option value="">全部作者</option>
+            </select>
+            <select id="worksSort" class="select" onchange="renderWorks()">
+              <option value="time_asc">发布时间正序</option>
+              <option value="time_desc">发布时间倒序</option>
+            </select>
+            <button class="btn btn-outline btn-sm" onclick="toggleSelectAllWorks()">全选 / 取消</button>
+            <button id="mergeBtn" class="btn btn-primary" disabled onclick="openMergeModal()">合并为合集 (<span id="selectedCount">0</span>)</button>
+          </div>
+        </div>
+        <div id="worksList" class="works-list"></div>
+      </section>
+
+      <!-- 文章管理 -->
+      <section id="tab-articles" class="tab-panel">
+        <div class="section-head">
+          <div>
+            <h1>已发布文章管理</h1>
+            <p class="muted">调整排版选项、编辑标题或删除文章（前台仅展示此列表中的文章）</p>
+          </div>
+        </div>
+        <div id="adminArticlesList" class="works-list"></div>
+      </section>
+
+      <!-- 登录与安全 -->
+      <section id="tab-security" class="tab-panel">
+        <div class="import-grid">
+          <div class="panel-card">
+            <h2>抖音登录态配置</h2>
+            <p class="muted">当前状态：<strong id="douyinAuthBadge">检测中...</strong></p>
+            <div class="options-row">
+              <button id="douyinLoginBtn" class="btn btn-primary" onclick="douyinQrLogin()">本地扫码登录抖音</button>
+              <button class="btn btn-outline" onclick="exportDouyinState()">导出登录态 (.json)</button>
+              <button class="btn btn-outline" onclick="douyinLogout()">清除抖音登录态</button>
+            </div>
+            <hr class="divider" />
+            <p class="muted"><strong>服务器部署导入：</strong>将本地导出的 <code>douyin_auth_state.json</code> 直接上传导入，或粘贴 <code>Cookie</code>：</p>
+            <div class="options-row">
+              <input id="authStateFile" type="file" accept=".json,application/json" />
+              <button class="btn btn-secondary btn-sm" onclick="importDouyinStateFile()">导入登录态文件</button>
+            </div>
+            <textarea id="cookieInput" class="textarea" rows="3" style="margin-top:12px;" placeholder="或者粘贴包含 sessionid=... 的完整 Cookie 字符串"></textarea>
+            <button class="btn btn-outline btn-block" onclick="importDouyinCookie()">仅导入 Cookie 字符串</button>
+          </div>
+
+          <div class="panel-card">
+            <h2>后台管理员密码修改</h2>
+            <p class="muted">默认账号 <code>admin</code> / <code>admin123456</code>，首次部署到公网服务器请务必修改为强密码。</p>
+            <label class="field-label">原密码</label>
+            <input id="oldPwd" class="input" type="password" />
+            <label class="field-label">新密码（至少 8 位）</label>
+            <input id="newPwd" class="input" type="password" />
+            <button class="btn btn-primary btn-block" onclick="changeAdminPassword()">更新管理员密码</button>
+            <div id="secStatus" class="status-banner hidden"></div>
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <!-- 编辑素材弹窗 -->
+  <div id="editWorkModal" class="modal hidden">
+    <div class="modal-card">
+      <h3>编辑素材内容</h3>
+      <label class="field-label">标题</label>
+      <input id="editWorkTitle" class="input" type="text" />
+      <label class="field-label">作者</label>
+      <input id="editWorkAuthor" class="input" type="text" />
+      <label class="field-label">正文简介原文</label>
+      <textarea id="editWorkDesc" class="textarea" rows="10"></textarea>
+      <div class="modal-actions">
+        <button class="btn btn-outline" onclick="closeEditWorkModal()">取消</button>
+        <button class="btn btn-primary" onclick="saveEditWork()">保存修改</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 合并合集弹窗 -->
+  <div id="mergeModal" class="modal hidden">
+    <div class="modal-card">
+      <h3>合并为多章节文章 / 合集</h3>
+      <label class="field-label">合集标题</label>
+      <input id="mergeTitle" class="input" type="text" />
+      <label class="field-label">副标题 / 导语（可选）</label>
+      <input id="mergeSubtitle" class="input" type="text" />
+      <div class="options-row">
+        <label class="checkbox-label"><input type="checkbox" id="mergeCleanTags" checked /> 清理末尾 #标签</label>
+        <label class="checkbox-label"><input type="checkbox" id="mergeAutoParagraph" checked /> 智能分段</label>
+        <label class="checkbox-label"><input type="checkbox" id="mergeIndent" /> 首行缩进</label>
+      </div>
+      <div class="field-label">章节顺序</div>
+      <div id="mergeOrderList" class="merge-order-list"></div>
+      <div class="modal-actions">
+        <button class="btn btn-outline" onclick="closeMergeModal()">取消</button>
+        <button class="btn btn-primary" onclick="confirmMergeArticle()">生成并发布</button>
+      </div>
+    </div>
+  </div>
+
+  <script src="/static/admin.js"></script>
+</body>
+</html>
