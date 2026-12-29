@@ -2,6 +2,8 @@
 
 将抖音作者在简介（`desc`）中连载的长文、故事或图文作品完整采集到本地，自动下载并压缩封面图为 WebP，形成可沉浸阅读的纯阅读前后台分离 Web 应用，同时支持部署到 Cloudflare Workers（D1 + R2 + Static Assets），并提供结构化 JSON 输出的 CLI 工具，方便人工或 AI Agent 自动化操作与增量同步。
 
+> **快速上手**：部署到 Cloudflare Workers 后如何进行日常采集与同步，请查看 [本地采集与云端同步教程](docs/local-scraping-and-sync.md)。
+
 ---
 
 ## 核心特性
@@ -138,7 +140,7 @@ npm run typecheck
 cf deploy
 ```
 
-> 云端模式会自动隐藏后台的本地 Playwright 采集入口与抖音登录态配置，保留文章/合集/章节/评论编辑与 API Token 管理。日常只需在本地采集，再运行 `python cli.py sync --server <URL> --token <TOKEN>` 即可增量上线。
+> 云端模式会自动隐藏后台的本地 Playwright 采集入口与抖音登录态配置，保留文章/合集/章节/评论编辑与 API Token 管理。日常采集与同步步骤详见 [本地采集与云端同步教程](docs/local-scraping-and-sync.md)。
 
 ---
 
