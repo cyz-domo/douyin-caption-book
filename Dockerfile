@@ -9,7 +9,10 @@ COPY requirements.txt .
 RUN pip install --no-cache-dir -i https://mirrors.aliyun.com/pypi/simple/ --trusted-host mirrors.aliyun.com -r requirements.txt
 
 ENV PLAYWRIGHT_DOWNLOAD_HOST=https://npmmirror.com/mirrors/playwright/
-RUN playwright install chromium && playwright install-deps chromium
+RUN apt-get update && apt-get install -y --no-install-recommends libatomic1 \
+    && playwright install-deps chromium \
+    && playwright install chromium \
+    && rm -rf /var/lib/apt/lists/*
 
 COPY app ./app
 COPY static ./static
