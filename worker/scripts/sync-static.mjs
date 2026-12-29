@@ -24,6 +24,8 @@ cpSync(resolve(sourceStaticDir, "sw.js"), resolve(publicDir, "sw.js"));
 
 const cssHash = sha256Short(readFileSync(resolve(sourceStaticDir, "reader.css")));
 const jsHash = sha256Short(readFileSync(resolve(sourceStaticDir, "reader.js")));
+const adminCssHash = sha256Short(readFileSync(resolve(sourceStaticDir, "style.css")));
+const adminJsHash = sha256Short(readFileSync(resolve(sourceStaticDir, "admin.js")));
 
 let indexHtml = readFileSync(resolve(sourceStaticDir, "index.html"), "utf-8");
 indexHtml = indexHtml.replace(
@@ -36,7 +38,16 @@ indexHtml = indexHtml.replace(
 );
 writeFileSync(resolve(publicDir, "index.html"), indexHtml, "utf-8");
 
-cpSync(resolve(sourceStaticDir, "admin.html"), resolve(publicDir, "admin.html"));
+let adminHtml = readFileSync(resolve(sourceStaticDir, "admin.html"), "utf-8");
+adminHtml = adminHtml.replace(
+	'href="/static/style.css"',
+	`href="/static/style.css?v=${adminCssHash}"`,
+);
+adminHtml = adminHtml.replace(
+	'src="/static/admin.js"',
+	`src="/static/admin.js?v=${adminJsHash}"`,
+);
+writeFileSync(resolve(publicDir, "admin.html"), adminHtml, "utf-8");
 
 const headersFile = `/*
   X-Content-Type-Options: nosniff
