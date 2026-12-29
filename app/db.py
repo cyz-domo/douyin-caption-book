@@ -1,6 +1,7 @@
 """SQLite database initialization and CRUD operations."""
 
 import json
+import re
 import sqlite3
 from contextlib import contextmanager
 from datetime import datetime
@@ -15,9 +16,10 @@ def _now_iso() -> str:
 
 @contextmanager
 def get_conn() -> Iterator[sqlite3.Connection]:
-    """Yield a SQLite connection with row factory and foreign keys enabled."""
-    conn = sqlite3.connect(DB_PATH, check_same_thread=False)
+    """Yield a SQLite connection with row factory, busy timeout, and foreign keys enabled."""
+    conn = sqlite3.connect(DB_PATH, timeout=10.0, check_same_thread=False)
     conn.row_factory = sqlite3.Row
+    conn.execute("PRAGMA busy_timeout = 5000")
     conn.execute("PRAGMA foreign_keys = ON")
     try:
         yield conn
@@ -27,8 +29,10 @@ def get_conn() -> Iterator[sqlite3.Connection]:
 
 
 def init_db() -> None:
-    """Create database tables if they do not exist."""
+    """Create database tables, indexes, and enable WAL mode if needed."""
     with get_conn() as conn:
+        conn.execute("PRAGMA journal_mode = WAL")
+        conn.execute("PRAGMA synchronous = NORMAL")
         conn.executescript(
             """
             CREATE TABLE IF NOT EXISTS works (
@@ -76,6 +80,37 @@ def init_db() -> None:
                 FOREIGN KEY (article_id) REFERENCES articles(id) ON DELETE CASCADE,
                 FOREIGN KEY (aweme_id) REFERENCES works(aweme_id) ON DELETE CASCADE
             );
+
+            CREATE TABLE IF NOT EXISTS work_comments (
+                cid TEXT PRIMARY KEY,
+                aweme_id TEXT NOT NULL,
+                parent_cid TEXT NOT NULL DEFAULT '',
+                reply_to_nickname TEXT NOT NULL DEFAULT '',
+                user_nickname TEXT NOT NULL DEFAULT '',
+                user_sec_uid TEXT NOT NULL DEFAULT '',
+                is_author INTEGER NOT NULL DEFAULT 0,
+                is_pinned INTEGER NOT NULL DEFAULT 0,
+                author_digged INTEGER NOT NULL DEFAULT 0,
+                text TEXT NOT NULL DEFAULT '',
+                digg_count INTEGER NOT NULL DEFAULT 0,
+                ip_label TEXT NOT NULL DEFAULT '',
+                create_time INTEGER NOT NULL DEFAULT 0,
+                reply_total INTEGER NOT NULL DEFAULT 0,
+                sort_order INTEGER NOT NULL DEFAULT 0,
+                FOREIGN KEY (aweme_id) REFERENCES works(aweme_id) ON DELETE CASCADE
+            );
+
+            CREATE INDEX IF NOT EXISTS idx_article_chapters_article
+                ON article_chapters(article_id, chapter_order, id);
+
+            CREATE INDEX IF NOT EXISTS idx_article_chapters_aweme
+                ON article_chapters(aweme_id);
+
+            CREATE INDEX IF NOT EXISTS idx_work_comments_aweme
+                ON work_comments(aweme_id, parent_cid, sort_order);
+
+            CREATE INDEX IF NOT EXISTS idx_work_comments_parent
+                ON work_comments(parent_cid);
             """
         )
         cols = {r["name"] for r in conn.execute("PRAGMA table_info(articles)").fetchall()}
@@ -146,16 +181,35 @@ def upsert_work(work: dict[str, Any]) -> dict[str, Any]:
 
 
 def list_works(author_id: str | None = None) -> list[dict[str, Any]]:
-    """List all collected works, newest create_time first."""
+    """List all collected works with comment counts, newest create_time first."""
     with get_conn() as conn:
         if author_id:
             rows = conn.execute(
-                "SELECT * FROM works WHERE author_id = ? ORDER BY create_time DESC, collected_at DESC",
+                """
+                SELECT w.*, COALESCE(cc.comment_count, 0) AS comment_count
+                FROM works w
+                LEFT JOIN (
+                    SELECT aweme_id, COUNT(*) AS comment_count
+                    FROM work_comments
+                    GROUP BY aweme_id
+                ) cc ON w.aweme_id = cc.aweme_id
+                WHERE w.author_id = ?
+                ORDER BY w.create_time DESC, w.collected_at DESC
+                """,
                 (author_id,),
             ).fetchall()
         else:
             rows = conn.execute(
-                "SELECT * FROM works ORDER BY collected_at DESC, create_time DESC"
+                """
+                SELECT w.*, COALESCE(cc.comment_count, 0) AS comment_count
+                FROM works w
+                LEFT JOIN (
+                    SELECT aweme_id, COUNT(*) AS comment_count
+                    FROM work_comments
+                    GROUP BY aweme_id
+                ) cc ON w.aweme_id = cc.aweme_id
+                ORDER BY w.collected_at DESC, w.create_time DESC
+                """
             ).fetchall()
         return [_row_to_work(r) for r in rows]
 
@@ -413,4 +467,276 @@ def update_article(article_id: int, payload: dict[str, Any]) -> dict[str, Any] |
 def delete_article(article_id: int) -> bool:
     with get_conn() as conn:
         cur = conn.execute("DELETE FROM articles WHERE id = ?", (article_id,))
+        return cur.rowcount > 0
+
+
+def batch_delete_articles(article_ids: list[int]) -> int:
+    unique_ids = list(dict.fromkeys(int(aid) for aid in article_ids))
+    if not unique_ids:
+        return 0
+    placeholders = ",".join("?" for _ in unique_ids)
+    with get_conn() as conn:
+        cur = conn.execute(
+            f"DELETE FROM articles WHERE id IN ({placeholders})",
+            unique_ids,
+        )
+        return cur.rowcount
+
+
+def _refresh_article_summary_in_tx(conn: sqlite3.Connection, article_id: int) -> None:
+    row = conn.execute(
+        "SELECT subtitle, cover_path FROM articles WHERE id = ?", (article_id,)
+    ).fetchone()
+    if not row:
+        return
+    chap_rows = conn.execute(
+        """
+        SELECT c.id, w.cover_path
+        FROM article_chapters c
+        JOIN works w ON c.aweme_id = w.aweme_id
+        WHERE c.article_id = ?
+        ORDER BY c.chapter_order ASC, c.id ASC
+        """,
+        (article_id,),
+    ).fetchall()
+    total = len(chap_rows)
+    for idx, cr in enumerate(chap_rows):
+        conn.execute(
+            "UPDATE article_chapters SET chapter_order = ? WHERE id = ?",
+            (idx, cr["id"]),
+        )
+    subtitle = row["subtitle"] or ""
+    if not subtitle or re.fullmatch(r"共\s*\d+\s*[篇章]", subtitle.strip()):
+        subtitle = f"共 {total} 篇" if total > 1 else ""
+    cover_path = row["cover_path"] or ""
+    if not cover_path and chap_rows:
+        cover_path = chap_rows[0]["cover_path"] or ""
+    conn.execute(
+        """
+        UPDATE articles
+        SET is_collection = ?, subtitle = ?, cover_path = ?, updated_at = ?
+        WHERE id = ?
+        """,
+        (1 if total > 1 else 0, subtitle, cover_path, _now_iso(), article_id),
+    )
+
+
+def add_article_chapters(article_id: int, aweme_ids: list[str]) -> dict[str, Any] | None:
+    if not get_article(article_id):
+        return None
+    with get_conn() as conn:
+        existing_rows = conn.execute(
+            "SELECT aweme_id, chapter_order FROM article_chapters WHERE article_id = ?",
+            (article_id,),
+        ).fetchall()
+        existing_ids = {r["aweme_id"] for r in existing_rows}
+        next_order = max((r["chapter_order"] for r in existing_rows), default=-1) + 1
+        for aid in dict.fromkeys(aweme_ids):
+            if aid in existing_ids:
+                continue
+            w = conn.execute("SELECT 1 FROM works WHERE aweme_id = ?", (aid,)).fetchone()
+            if not w:
+                continue
+            conn.execute(
+                "INSERT INTO article_chapters (article_id, aweme_id, chapter_order) VALUES (?, ?, ?)",
+                (article_id, aid, next_order),
+            )
+            existing_ids.add(aid)
+            next_order += 1
+        _refresh_article_summary_in_tx(conn, article_id)
+    return get_article(article_id)
+
+
+def remove_article_chapters(article_id: int, chapter_ids: list[int]) -> dict[str, Any] | None:
+    if not get_article(article_id):
+        return None
+    unique_cids = list(dict.fromkeys(int(cid) for cid in chapter_ids))
+    if not unique_cids:
+        return get_article(article_id)
+    placeholders = ",".join("?" for _ in unique_cids)
+    with get_conn() as conn:
+        conn.execute(
+            f"DELETE FROM article_chapters WHERE article_id = ? AND id IN ({placeholders})",
+            [article_id, *unique_cids],
+        )
+        _refresh_article_summary_in_tx(conn, article_id)
+    return get_article(article_id)
+
+
+def sort_article_chapters(article_id: int, mode: str) -> dict[str, Any] | None:
+    if not get_article(article_id):
+        return None
+    order_sql = "DESC" if mode == "time_desc" else "ASC"
+    with get_conn() as conn:
+        rows = conn.execute(
+            f"""
+            SELECT c.id
+            FROM article_chapters c
+            JOIN works w ON c.aweme_id = w.aweme_id
+            WHERE c.article_id = ?
+            ORDER BY w.create_time {order_sql}, c.id ASC
+            """,
+            (article_id,),
+        ).fetchall()
+        for idx, r in enumerate(rows):
+            conn.execute(
+                "UPDATE article_chapters SET chapter_order = ? WHERE id = ?",
+                (idx, r["id"]),
+            )
+        conn.execute(
+            "UPDATE articles SET updated_at = ? WHERE id = ?",
+            (_now_iso(), article_id),
+        )
+    return get_article(article_id)
+
+
+def replace_work_comments(aweme_id: str, comments: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Replace all stored comments for a work with a new flat list (top-level + replies)."""
+    with get_conn() as conn:
+        conn.execute("DELETE FROM work_comments WHERE aweme_id = ?", (aweme_id,))
+        for idx, c in enumerate(comments):
+            cid = str(c.get("cid") or "").strip()
+            text = str(c.get("text") or "").strip()
+            if not cid or not text:
+                continue
+            conn.execute(
+                """
+                INSERT OR REPLACE INTO work_comments (
+                    cid, aweme_id, parent_cid, reply_to_nickname,
+                    user_nickname, user_sec_uid, is_author, is_pinned,
+                    author_digged, text, digg_count, ip_label,
+                    create_time, reply_total, sort_order
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    cid,
+                    aweme_id,
+                    str(c.get("parent_cid") or ""),
+                    str(c.get("reply_to_nickname") or ""),
+                    str(c.get("user_nickname") or ""),
+                    str(c.get("user_sec_uid") or ""),
+                    1 if c.get("is_author") else 0,
+                    1 if c.get("is_pinned") else 0,
+                    1 if c.get("author_digged") else 0,
+                    text,
+                    int(c.get("digg_count") or 0),
+                    str(c.get("ip_label") or ""),
+                    int(c.get("create_time") or 0),
+                    int(c.get("reply_total") or 0),
+                    int(c.get("sort_order", idx)),
+                ),
+            )
+    return list_work_comments(aweme_id)
+
+
+def list_work_comments(aweme_id: str) -> list[dict[str, Any]]:
+    """Return a 2-level nested comment tree for a work."""
+    with get_conn() as conn:
+        rows = conn.execute(
+            """
+            SELECT * FROM work_comments
+            WHERE aweme_id = ?
+            ORDER BY is_pinned DESC, sort_order ASC, digg_count DESC
+            """,
+            (aweme_id,),
+        ).fetchall()
+
+    top_level: list[dict[str, Any]] = []
+    by_cid: dict[str, dict[str, Any]] = {}
+    children: list[dict[str, Any]] = []
+
+    for r in rows:
+        item = dict(r)
+        item["is_author"] = bool(item.get("is_author"))
+        item["is_pinned"] = bool(item.get("is_pinned"))
+        item["author_digged"] = bool(item.get("author_digged"))
+        if not item.get("parent_cid"):
+            item["replies"] = []
+            top_level.append(item)
+            by_cid[item["cid"]] = item
+        else:
+            children.append(item)
+
+    children.sort(key=lambda x: (int(x.get("create_time") or 0), int(x.get("sort_order") or 0)))
+    for ch in children:
+        parent = by_cid.get(ch["parent_cid"])
+        if parent is not None:
+            parent["replies"].append(ch)
+
+    return top_level
+
+
+def list_comments_for_works(
+    aweme_ids: list[str],
+) -> dict[str, tuple[list[dict[str, Any]], int]]:
+    """Fetch 2-level nested comment trees and total counts for multiple works (chunked)."""
+    unique_ids = list(dict.fromkeys(aid for aid in aweme_ids if aid))
+    if not unique_ids:
+        return {}
+
+    rows: list[sqlite3.Row] = []
+    with get_conn() as conn:
+        for i in range(0, len(unique_ids), 400):
+            chunk = unique_ids[i : i + 400]
+            placeholders = ",".join("?" for _ in chunk)
+            rows.extend(
+                conn.execute(
+                    f"""
+                    SELECT * FROM work_comments
+                    WHERE aweme_id IN ({placeholders})
+                    ORDER BY aweme_id ASC, is_pinned DESC, sort_order ASC, digg_count DESC
+                    """,
+                    chunk,
+                ).fetchall()
+            )
+
+    top_by_work: dict[str, list[dict[str, Any]]] = {aid: [] for aid in unique_ids}
+    map_by_work: dict[str, dict[str, dict[str, Any]]] = {aid: {} for aid in unique_ids}
+    children_by_work: dict[str, list[dict[str, Any]]] = {aid: [] for aid in unique_ids}
+    counts: dict[str, int] = {aid: 0 for aid in unique_ids}
+
+    for r in rows:
+        item = dict(r)
+        aid = item["aweme_id"]
+        counts[aid] = counts.get(aid, 0) + 1
+        item["is_author"] = bool(item.get("is_author"))
+        item["is_pinned"] = bool(item.get("is_pinned"))
+        item["author_digged"] = bool(item.get("author_digged"))
+        if not item.get("parent_cid"):
+            item["replies"] = []
+            top_by_work[aid].append(item)
+            map_by_work[aid][item["cid"]] = item
+        else:
+            children_by_work[aid].append(item)
+
+    result: dict[str, tuple[list[dict[str, Any]], int]] = {}
+    for aid in unique_ids:
+        children = children_by_work[aid]
+        children.sort(key=lambda x: (int(x.get("create_time") or 0), int(x.get("sort_order") or 0)))
+        by_cid = map_by_work[aid]
+        for ch in children:
+            parent = by_cid.get(ch["parent_cid"])
+            if parent is not None:
+                parent["replies"].append(ch)
+        result[aid] = (top_by_work[aid], counts[aid])
+    return result
+
+
+def count_work_comments(aweme_id: str) -> int:
+    """Return total stored comment rows (top-level + replies) for a work."""
+    with get_conn() as conn:
+        row = conn.execute(
+            "SELECT COUNT(*) AS cnt FROM work_comments WHERE aweme_id = ?",
+            (aweme_id,),
+        ).fetchone()
+        return int(row["cnt"]) if row else 0
+
+
+def delete_comment(cid: str) -> bool:
+    """Delete a comment and any nested replies beneath it."""
+    with get_conn() as conn:
+        cur = conn.execute(
+            "DELETE FROM work_comments WHERE cid = ? OR parent_cid = ?",
+            (cid, cid),
+        )
         return cur.rowcount > 0

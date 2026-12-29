@@ -4,6 +4,11 @@ const state = {
   selectedWorkIds: new Set(),
   mergeOrderIds: [],
   editingAwemeId: null,
+  commentsAwemeId: null,
+  selectedArticleIds: new Set(),
+  managingArticle: null,
+  selectedChapterIds: new Set(),
+  selectedAddWorkIds: new Set(),
 };
 
 async function api(url, options = {}) {
@@ -104,10 +109,12 @@ async function scrapeSingleWork() {
         clean_tags: document.getElementById("optCleanTags").checked,
         auto_paragraph: document.getElementById("optAutoParagraph").checked,
         paragraph_indent: document.getElementById("optIndent").checked,
+        fetch_comments: document.getElementById("optFetchComments").checked,
       }),
     });
     document.getElementById("workInput").value = "";
-    showImportStatus(`采集并发布成功：《${res.work.title}》`, "success");
+    const cmtMsg = res.comment_count ? `（已采集 ${res.comment_count} 条评论）` : "";
+    showImportStatus(`采集并发布成功：《${res.work.title}》${cmtMsg}`, "success");
   } catch (err) {
     showImportStatus(`采集失败：${err.message}`, "error");
   } finally {
@@ -120,6 +127,7 @@ async function scrapeAuthorWorks() {
   const input = document.getElementById("authorInput").value.trim();
   if (!input) return alert("请输入作者主页链接或 sec_user_id");
   const maxItems = parseInt(document.getElementById("authorMaxItems").value, 10);
+  const minDescLen = parseInt(document.getElementById("authorMinDescLen").value, 10);
   const btn = document.getElementById("scrapeAuthorBtn");
   btn.disabled = true;
   btn.textContent = "批量采集中...";
@@ -127,9 +135,10 @@ async function scrapeAuthorWorks() {
   try {
     const res = await api("/api/scrape/author", {
       method: "POST",
-      body: JSON.stringify({ input, max_items: maxItems }),
+      body: JSON.stringify({ input, max_items: maxItems, min_desc_len: minDescLen }),
     });
-    showImportStatus(`成功采集 ${res.count} 个作品到素材库！`, "success");
+    const skipMsg = res.skipped ? `（已跳过 ${res.skipped} 个无简介/过短作品）` : "";
+    showImportStatus(`成功采集 ${res.count} 个作品到素材库${skipMsg}！`, "success");
     switchAdminTab("works");
   } catch (err) {
     showImportStatus(`采集失败：${err.message}`, "error");
@@ -190,18 +199,19 @@ function renderWorks() {
       const dateStr = w.create_time ? new Date(w.create_time * 1000).toLocaleDateString("zh-CN") : "";
       return `
         <div class="work-row">
-          <input type="checkbox" ${checked} onchange="toggleWorkSelect('${w.aweme_id}', this.checked)" />
+          <input type="checkbox" ${checked} data-aid="${escapeHtml(w.aweme_id)}" onchange="toggleWorkSelect(this.dataset.aid, this.checked)" />
           ${thumb}
           <div class="work-info">
             <div class="work-title">${escapeHtml(w.title)}</div>
             <div class="work-snippet">${escapeHtml(w.raw_desc || "")}</div>
-            <div class="work-sub">${escapeHtml(w.author_name || "未知作者")} · ${dateStr} · ${w.music_title ? "🎵 " + escapeHtml(w.music_title) : "无音乐"}</div>
+            <div class="work-sub">${escapeHtml(w.author_name || "未知作者")} · ${dateStr} · ${(w.raw_desc || "").trim().length} 字 · ${w.music_title ? "🎵 " + escapeHtml(w.music_title) : "无音乐"} · 💬 ${w.comment_count || 0} 条评论</div>
           </div>
           <div class="row-actions">
             ${/^https?:\/\//i.test(w.source_url || "") ? `<a class="btn btn-outline btn-sm" href="${escapeHtml(w.source_url)}" target="_blank" rel="noopener noreferrer">原作品 ↗</a>` : ""}
-            <button class="btn btn-outline btn-sm" onclick="openEditWorkModal('${w.aweme_id}')">编辑</button>
-            <button class="btn btn-outline btn-sm" onclick="createSingleFromWork('${w.aweme_id}')">发布单篇</button>
-            <button class="btn btn-danger btn-sm" onclick="deleteWorkItem('${w.aweme_id}')">删除</button>
+            <button class="btn btn-outline btn-sm" data-aid="${escapeHtml(w.aweme_id)}" onclick="openCommentsModal(this.dataset.aid)">评论</button>
+            <button class="btn btn-outline btn-sm" data-aid="${escapeHtml(w.aweme_id)}" onclick="openEditWorkModal(this.dataset.aid)">编辑</button>
+            <button class="btn btn-outline btn-sm" data-aid="${escapeHtml(w.aweme_id)}" onclick="createSingleFromWork(this.dataset.aid)">发布单篇</button>
+            <button class="btn btn-danger btn-sm" data-aid="${escapeHtml(w.aweme_id)}" onclick="deleteWorkItem(this.dataset.aid)">删除</button>
           </div>
         </div>`;
     })
@@ -229,6 +239,44 @@ function updateSelectedCount() {
   const c = state.selectedWorkIds.size;
   document.getElementById("selectedCount").textContent = c;
   document.getElementById("mergeBtn").disabled = c === 0;
+  const cmtCountEl = document.getElementById("selectedCmtCount");
+  const cmtBtn = document.getElementById("batchCommentsBtn");
+  if (cmtCountEl) cmtCountEl.textContent = c;
+  if (cmtBtn) cmtBtn.disabled = c === 0;
+}
+
+function showWorksStatus(msg, type = "info") {
+  const el = document.getElementById("worksStatus");
+  if (!el) return;
+  el.textContent = msg;
+  el.className = `status-banner ${type}`;
+  el.classList.remove("hidden");
+}
+
+async function batchScrapeSelectedComments() {
+  const aweme_ids = Array.from(state.selectedWorkIds);
+  if (!aweme_ids.length) return;
+  const btn = document.getElementById("batchCommentsBtn");
+  btn.disabled = true;
+  btn.textContent = "批量采评论中...";
+  showWorksStatus(`正在依次采集 ${aweme_ids.length} 个作品的评论（复用单浏览器防风控），请耐心等待...`, "info");
+  try {
+    const res = await api("/api/works/comments/batch-scrape", {
+      method: "POST",
+      body: JSON.stringify({ aweme_ids, max_comments: 30, include_replies: true }),
+    });
+    showWorksStatus(
+      `批量采集完成：成功处理 ${res.succeeded} / ${res.total_works} 个作品，共获取 ${res.total_comments} 条评论。`,
+      res.succeeded > 0 ? "success" : "info"
+    );
+    await loadWorks();
+  } catch (err) {
+    showWorksStatus(`批量采集失败：${err.message}`, "error");
+  } finally {
+    const c = state.selectedWorkIds.size;
+    btn.disabled = c === 0;
+    btn.innerHTML = `批量采评论 (<span id="selectedCmtCount">${c}</span>)`;
+  }
 }
 
 function openEditWorkModal(awemeId) {
@@ -264,6 +312,102 @@ async function deleteWorkItem(awemeId) {
   if (!confirm("确定删除该素材吗？（若已被文章引用也会同步移除）")) return;
   await api(`/api/works/${awemeId}`, { method: "DELETE" });
   state.selectedWorkIds.delete(awemeId);
+  await loadWorks();
+}
+
+/* 评论管理弹窗 */
+async function openCommentsModal(awemeId) {
+  const w = state.works.find((x) => x.aweme_id === awemeId);
+  state.commentsAwemeId = awemeId;
+  document.getElementById("commentsModalSubtitle").textContent = w ? `《${w.title}》` : awemeId;
+  document.getElementById("commentsModalStatus").classList.add("hidden");
+  document.getElementById("adminCommentsList").innerHTML = `<p class="muted">加载中...</p>`;
+  document.getElementById("commentsModal").classList.remove("hidden");
+  await loadAdminComments();
+}
+
+function closeCommentsModal() {
+  state.commentsAwemeId = null;
+  document.getElementById("commentsModal").classList.add("hidden");
+}
+
+function showCommentsStatus(msg, type = "info") {
+  const el = document.getElementById("commentsModalStatus");
+  el.textContent = msg;
+  el.className = `status-banner ${type}`;
+  el.classList.remove("hidden");
+}
+
+async function loadAdminComments() {
+  if (!state.commentsAwemeId) return;
+  const data = await api(`/api/works/${state.commentsAwemeId}/comments`);
+  renderAdminComments(data.comments || []);
+}
+
+function renderAdminCommentItem(c) {
+  const tags = [
+    c.is_pinned ? `<span class="admin-cmt-badge">置顶</span>` : "",
+    c.is_author ? `<span class="admin-cmt-badge author">作者</span>` : "",
+    c.author_digged ? `<span class="admin-cmt-badge">作者赞过</span>` : "",
+  ].join("");
+  const replyTo = c.reply_to_nickname ? `<span class="muted">回复 @${escapeHtml(c.reply_to_nickname)}：</span>` : "";
+  return `
+    <div class="admin-cmt-item">
+      <div class="admin-cmt-body">
+        <div class="admin-cmt-meta"><strong>${escapeHtml(c.user_nickname)}</strong>${tags}<span>👍 ${c.digg_count || 0}</span></div>
+        <div class="admin-cmt-text">${replyTo}${escapeHtml(c.text)}</div>
+      </div>
+      <button class="btn btn-danger btn-sm" data-cid="${escapeHtml(c.cid)}" onclick="deleteAdminComment(this.dataset.cid)">删除</button>
+    </div>`;
+}
+
+function renderAdminComments(comments) {
+  const container = document.getElementById("adminCommentsList");
+  if (!comments.length) {
+    container.innerHTML = `<p class="muted" style="margin-top:12px;">暂无已采集的评论，点击上方「采集 / 刷新评论」获取。</p>`;
+    return;
+  }
+  container.innerHTML = comments
+    .map((c) => {
+      const replies = (c.replies || []).length
+        ? `<div class="admin-cmt-replies">${c.replies.map(renderAdminCommentItem).join("")}</div>`
+        : "";
+      return `<div class="admin-cmt-thread">${renderAdminCommentItem(c)}${replies}</div>`;
+    })
+    .join("");
+}
+
+async function scrapeWorkCommentsNow() {
+  if (!state.commentsAwemeId) return;
+  const btn = document.getElementById("scrapeCommentsBtn");
+  const maxComments = parseInt(document.getElementById("scrapeCommentsMax").value, 10);
+  btn.disabled = true;
+  btn.textContent = "采集中...";
+  showCommentsStatus("正在打开抖音页面并抓取评论与二级回复，请稍候...", "info");
+  try {
+    const res = await api(`/api/works/${state.commentsAwemeId}/comments/scrape`, {
+      method: "POST",
+      body: JSON.stringify({ max_comments: maxComments, include_replies: true }),
+    });
+    renderAdminComments(res.comments || []);
+    if (res.count > 0) {
+      showCommentsStatus(`采集完成：共 ${res.count} 条评论（含 ${res.top_count} 条主评）`, "success");
+    } else {
+      showCommentsStatus("未获取到评论，如作品确有评论请确认抖音登录态有效。", "info");
+    }
+    await loadWorks();
+  } catch (err) {
+    showCommentsStatus(`采集失败：${err.message}`, "error");
+  } finally {
+    btn.disabled = false;
+    btn.textContent = "采集 / 刷新评论";
+  }
+}
+
+async function deleteAdminComment(cid) {
+  if (!confirm("确定删除该条评论吗？（若为主评论会同步删除子回复）")) return;
+  await api(`/api/comments/${cid}`, { method: "DELETE" });
+  await loadAdminComments();
   await loadWorks();
 }
 
@@ -347,28 +491,87 @@ async function confirmMergeArticle() {
 async function loadAdminArticles() {
   const data = await api("/api/articles");
   state.articles = data.articles || [];
+  const validIds = new Set(state.articles.map((a) => a.id));
+  state.selectedArticleIds.forEach((id) => {
+    if (!validIds.has(id)) state.selectedArticleIds.delete(id);
+  });
+  renderAdminArticles();
+}
+
+function getFilteredArticles() {
+  const q = ((document.getElementById("articlesSearch")?.value) || "").trim().toLowerCase();
+  return state.articles.filter(
+    (a) =>
+      !q ||
+      (a.title || "").toLowerCase().includes(q) ||
+      (a.author_name || "").toLowerCase().includes(q)
+  );
+}
+
+function renderAdminArticles() {
+  const list = getFilteredArticles();
   const container = document.getElementById("adminArticlesList");
-  if (!state.articles.length) {
-    container.innerHTML = `<div class="panel-card"><p class="muted">暂无已发布文章。</p></div>`;
+  if (!list.length) {
+    container.innerHTML = `<div class="panel-card"><p class="muted">暂无匹配的已发布文章。</p></div>`;
+    updateSelectedArticlesCount();
     return;
   }
-  container.innerHTML = state.articles
+  container.innerHTML = list
     .map(
       (a) => `
     <div class="work-row">
+      <input type="checkbox" ${state.selectedArticleIds.has(a.id) ? "checked" : ""} onchange="toggleArticleSelect(${a.id}, this.checked)" />
       <div class="work-info">
         <div class="work-title">${escapeHtml(a.title)}</div>
-        <div class="work-sub">${escapeHtml(a.author_name || "未知作者")} · ${a.chapter_count} 章</div>
+        <div class="work-sub">${escapeHtml(a.author_name || "未知作者")} · ${a.chapter_count} 章 · ${a.word_count ? a.word_count.toLocaleString("zh-CN") + " 字" : "0 字"}</div>
       </div>
       <div class="row-actions">
         <label class="checkbox-label"><input type="checkbox" ${a.clean_tags ? "checked" : ""} onchange="toggleArticleOpt(${a.id}, 'clean_tags', this.checked)" /> 去标签</label>
         <label class="checkbox-label"><input type="checkbox" ${a.auto_paragraph !== 0 ? "checked" : ""} onchange="toggleArticleOpt(${a.id}, 'auto_paragraph', this.checked)" /> 智能分段</label>
-        <a class="btn btn-outline btn-sm" href="/?article=${a.id}" target="_blank">前台预览</a>
+        <button class="btn btn-outline btn-sm" onclick="openManageChaptersModal(${a.id})">管理章节</button>
+        <a class="btn btn-outline btn-sm" href="/?article=${a.id}" target="_blank">预览</a>
         <button class="btn btn-danger btn-sm" onclick="deleteAdminArticle(${a.id})">删除</button>
       </div>
     </div>`
     )
     .join("");
+  updateSelectedArticlesCount();
+}
+
+function toggleArticleSelect(id, checked) {
+  if (checked) state.selectedArticleIds.add(id);
+  else state.selectedArticleIds.delete(id);
+  updateSelectedArticlesCount();
+}
+
+function toggleSelectAllArticles() {
+  const visible = getFilteredArticles();
+  const allSelected = visible.length && visible.every((a) => state.selectedArticleIds.has(a.id));
+  visible.forEach((a) => {
+    if (allSelected) state.selectedArticleIds.delete(a.id);
+    else state.selectedArticleIds.add(a.id);
+  });
+  renderAdminArticles();
+}
+
+function updateSelectedArticlesCount() {
+  const c = state.selectedArticleIds.size;
+  const cntEl = document.getElementById("selectedArticlesCount");
+  const btn = document.getElementById("batchDeleteArticlesBtn");
+  if (cntEl) cntEl.textContent = c;
+  if (btn) btn.disabled = c === 0;
+}
+
+async function batchDeleteSelectedArticles() {
+  const article_ids = Array.from(state.selectedArticleIds);
+  if (!article_ids.length) return;
+  if (!confirm(`确定批量删除选中的 ${article_ids.length} 篇文章/合集吗？（不会删除素材库原文）`)) return;
+  await api("/api/articles/batch-delete", {
+    method: "POST",
+    body: JSON.stringify({ article_ids }),
+  });
+  state.selectedArticleIds.clear();
+  await loadAdminArticles();
 }
 
 async function toggleArticleOpt(id, key, val) {
@@ -381,7 +584,303 @@ async function toggleArticleOpt(id, key, val) {
 async function deleteAdminArticle(id) {
   if (!confirm("确定删除该文章吗？")) return;
   await api(`/api/articles/${id}`, { method: "DELETE" });
+  state.selectedArticleIds.delete(id);
   await loadAdminArticles();
+}
+
+/* 合集章节批量管理弹窗 */
+function showChaptersStatus(msg, type = "info") {
+  const el = document.getElementById("chaptersModalStatus");
+  if (!el) return;
+  el.textContent = msg;
+  el.className = `status-banner ${type}`;
+  el.classList.remove("hidden");
+}
+
+async function openManageChaptersModal(articleId) {
+  state.selectedChapterIds.clear();
+  state.selectedAddWorkIds.clear();
+  document.getElementById("addWorksPanel").classList.add("hidden");
+  document.getElementById("chaptersModalStatus").classList.add("hidden");
+  document.getElementById("modalChapSearch").value = "";
+  document.getElementById("modalChaptersList").innerHTML = `<p class="muted">加载中...</p>`;
+  document.getElementById("manageChaptersModal").classList.remove("hidden");
+
+  const data = await api(`/api/articles/${articleId}`);
+  state.managingArticle = data.article;
+  document.getElementById("editArtTitle").value = state.managingArticle.title || "";
+  document.getElementById("editArtSubtitle").value = state.managingArticle.subtitle || "";
+  renderModalChapters();
+}
+
+function closeManageChaptersModal() {
+  state.managingArticle = null;
+  state.selectedChapterIds.clear();
+  state.selectedAddWorkIds.clear();
+  document.getElementById("manageChaptersModal").classList.add("hidden");
+  loadAdminArticles();
+}
+
+async function saveArticleMeta() {
+  if (!state.managingArticle) return;
+  const title = document.getElementById("editArtTitle").value.trim();
+  if (!title) return alert("标题不能为空");
+  const subtitle = document.getElementById("editArtSubtitle").value.trim();
+  const data = await api(`/api/articles/${state.managingArticle.id}`, {
+    method: "PATCH",
+    body: JSON.stringify({ title, subtitle }),
+  });
+  state.managingArticle = data.article;
+  showChaptersStatus("已保存标题与副标题。", "success");
+}
+
+function getVisibleModalChapters() {
+  if (!state.managingArticle) return [];
+  const q = (document.getElementById("modalChapSearch").value || "").trim().toLowerCase();
+  const chapters = state.managingArticle.chapters || [];
+  return chapters.filter(
+    (ch) =>
+      !q ||
+      (ch.display_title || ch.title || "").toLowerCase().includes(q) ||
+      (ch.raw_desc || "").toLowerCase().includes(q)
+  );
+}
+
+function renderModalChapters() {
+  const list = getVisibleModalChapters();
+  const container = document.getElementById("modalChaptersList");
+  if (!list.length) {
+    container.innerHTML = `<p class="muted" style="padding:10px 0;">暂无匹配章节。</p>`;
+    updateSelectedChapCount();
+    return;
+  }
+  container.innerHTML = list
+    .map((ch) => {
+      const checked = state.selectedChapterIds.has(ch.chapter_id) ? "checked" : "";
+      const dateStr = ch.create_time ? new Date(ch.create_time * 1000).toLocaleDateString("zh-CN") : "";
+      const descLen = (ch.raw_desc || "").trim().length;
+      const lenTag = descLen === 0 ? `<span class="admin-cmt-badge" style="background:#fdf3f2;color:#c0392b;">0 字</span>` : `<span>${descLen} 字</span>`;
+      return `
+        <div class="admin-chap-row">
+          <input type="checkbox" ${checked} onchange="toggleChapterSelect(${ch.chapter_id}, this.checked)" />
+          <span class="admin-chap-num">${ch.chapter_order + 1}</span>
+          <div class="admin-chap-info">
+            <div class="admin-chap-title">${escapeHtml(ch.display_title || ch.title)}</div>
+            <div class="admin-chap-sub">${dateStr} · ${lenTag} · 💬 ${ch.comment_count || 0} 条评论</div>
+          </div>
+          <div class="row-actions">
+            <button class="btn btn-outline btn-sm" data-aid="${escapeHtml(ch.aweme_id)}" onclick="openCommentsModal(this.dataset.aid)">评论</button>
+            <button class="btn btn-danger btn-sm" onclick="removeSingleChapter(${ch.chapter_id})">移出</button>
+          </div>
+        </div>`;
+    })
+    .join("");
+  updateSelectedChapCount();
+}
+
+function toggleChapterSelect(chapId, checked) {
+  if (checked) state.selectedChapterIds.add(chapId);
+  else state.selectedChapterIds.delete(chapId);
+  updateSelectedChapCount();
+}
+
+function toggleSelectAllChapters() {
+  const visible = getVisibleModalChapters();
+  const allSelected = visible.length && visible.every((ch) => state.selectedChapterIds.has(ch.chapter_id));
+  visible.forEach((ch) => {
+    if (allSelected) state.selectedChapterIds.delete(ch.chapter_id);
+    else state.selectedChapterIds.add(ch.chapter_id);
+  });
+  renderModalChapters();
+}
+
+function selectShortChapters(threshold = 200) {
+  if (!state.managingArticle) return;
+  let picked = 0;
+  (state.managingArticle.chapters || []).forEach((ch) => {
+    if ((ch.raw_desc || "").trim().length < threshold) {
+      state.selectedChapterIds.add(ch.chapter_id);
+      picked += 1;
+    }
+  });
+  renderModalChapters();
+  showChaptersStatus(
+    picked ? `已勾选 ${picked} 个不足 ${threshold} 字的短章节（含空简介）。` : `当前合集中没有不足 ${threshold} 字的短章节。`,
+    "info"
+  );
+}
+
+function updateSelectedChapCount() {
+  const c = state.selectedChapterIds.size;
+  document.getElementById("selectedChapCount").textContent = c;
+  document.getElementById("batchRemoveChapBtn").disabled = c === 0;
+  document.getElementById("batchChapCommentsBtn").disabled = c === 0;
+}
+
+async function removeSingleChapter(chapId) {
+  if (!state.managingArticle) return;
+  if (!confirm("确定将该章节移出合集吗？（不会删除素材库原文）")) return;
+  const data = await api(`/api/articles/${state.managingArticle.id}/chapters/remove`, {
+    method: "POST",
+    body: JSON.stringify({ chapter_ids: [chapId] }),
+  });
+  state.managingArticle = data.article;
+  state.selectedChapterIds.delete(chapId);
+  document.getElementById("editArtSubtitle").value = state.managingArticle.subtitle || "";
+  renderModalChapters();
+  showChaptersStatus("已移出章节并重排顺序。", "success");
+}
+
+async function batchRemoveSelectedChapters() {
+  if (!state.managingArticle) return;
+  const chapter_ids = Array.from(state.selectedChapterIds);
+  if (!chapter_ids.length) return;
+  if (!confirm(`确定移出选中的 ${chapter_ids.length} 个章节吗？（不会删除素材库原文）`)) return;
+  const data = await api(`/api/articles/${state.managingArticle.id}/chapters/remove`, {
+    method: "POST",
+    body: JSON.stringify({ chapter_ids }),
+  });
+  state.managingArticle = data.article;
+  state.selectedChapterIds.clear();
+  document.getElementById("editArtSubtitle").value = state.managingArticle.subtitle || "";
+  renderModalChapters();
+  showChaptersStatus(`已批量移出 ${chapter_ids.length} 个章节。`, "success");
+}
+
+async function sortModalChapters(mode) {
+  if (!state.managingArticle) return;
+  const data = await api(`/api/articles/${state.managingArticle.id}/chapters/sort`, {
+    method: "POST",
+    body: JSON.stringify({ mode }),
+  });
+  state.managingArticle = data.article;
+  renderModalChapters();
+  showChaptersStatus(mode === "time_desc" ? "已按发布时间倒序重排。" : "已按发布时间正序重排。", "success");
+}
+
+async function batchScrapeChapterComments() {
+  if (!state.managingArticle) return;
+  const aweme_ids = (state.managingArticle.chapters || [])
+    .filter((ch) => state.selectedChapterIds.has(ch.chapter_id))
+    .map((ch) => ch.aweme_id);
+  if (!aweme_ids.length) return;
+  const btn = document.getElementById("batchChapCommentsBtn");
+  btn.disabled = true;
+  btn.textContent = "采集中...";
+  showChaptersStatus(`正在依次采集 ${aweme_ids.length} 个章节的评论，请稍候...`, "info");
+  try {
+    const res = await api("/api/works/comments/batch-scrape", {
+      method: "POST",
+      body: JSON.stringify({ aweme_ids, max_comments: 30, include_replies: true }),
+    });
+    const refreshed = await api(`/api/articles/${state.managingArticle.id}`);
+    state.managingArticle = refreshed.article;
+    renderModalChapters();
+    showChaptersStatus(`评论采集完成：成功 ${res.succeeded} / ${res.total_works} 章，共 ${res.total_comments} 条评论。`, "success");
+  } catch (err) {
+    showChaptersStatus(`批量采集失败：${err.message}`, "error");
+  } finally {
+    btn.textContent = "批量采评论";
+    updateSelectedChapCount();
+  }
+}
+
+async function toggleAddWorksPanel() {
+  const panel = document.getElementById("addWorksPanel");
+  const opening = panel.classList.contains("hidden");
+  panel.classList.toggle("hidden", !opening);
+  if (opening) {
+    if (!state.works.length) await loadWorks();
+    const sel = document.getElementById("addWorksAuthorFilter");
+    const authors = new Map();
+    state.works.forEach((w) => {
+      if (w.author_id) authors.set(w.author_id, w.author_name || w.author_id);
+    });
+    sel.innerHTML = `<option value="">全部作者</option>`;
+    authors.forEach((name, id) => {
+      const opt = document.createElement("option");
+      opt.value = id;
+      opt.textContent = name;
+      sel.appendChild(opt);
+    });
+    renderAddWorksList();
+  }
+}
+
+function getAvailableWorksToAdd() {
+  if (!state.managingArticle) return [];
+  const existing = new Set((state.managingArticle.chapters || []).map((c) => c.aweme_id));
+  const authorId = document.getElementById("addWorksAuthorFilter").value;
+  const q = (document.getElementById("addWorksSearch").value || "").trim().toLowerCase();
+  return state.works.filter(
+    (w) =>
+      !existing.has(w.aweme_id) &&
+      (!authorId || w.author_id === authorId) &&
+      (!q || (w.title || "").toLowerCase().includes(q))
+  );
+}
+
+function renderAddWorksList() {
+  const list = getAvailableWorksToAdd();
+  const container = document.getElementById("addWorksList");
+  if (!list.length) {
+    container.innerHTML = `<p class="muted" style="padding:8px;">暂无可追加的素材。</p>`;
+    updateAddWorksCount();
+    return;
+  }
+  container.innerHTML = list
+    .map((w) => {
+      const checked = state.selectedAddWorkIds.has(w.aweme_id) ? "checked" : "";
+      const dateStr = w.create_time ? new Date(w.create_time * 1000).toLocaleDateString("zh-CN") : "";
+      return `
+        <div class="admin-chap-row">
+          <input type="checkbox" ${checked} data-aid="${escapeHtml(w.aweme_id)}" onchange="toggleAddWorkSelect(this.dataset.aid, this.checked)" />
+          <div class="admin-chap-info">
+            <div class="admin-chap-title">${escapeHtml(w.title)}</div>
+            <div class="admin-chap-sub">${escapeHtml(w.author_name || "")} · ${dateStr} · ${(w.raw_desc || "").trim().length} 字</div>
+          </div>
+        </div>`;
+    })
+    .join("");
+  updateAddWorksCount();
+}
+
+function toggleAddWorkSelect(awemeId, checked) {
+  if (checked) state.selectedAddWorkIds.add(awemeId);
+  else state.selectedAddWorkIds.delete(awemeId);
+  updateAddWorksCount();
+}
+
+function toggleSelectAllAddWorks() {
+  const visible = getAvailableWorksToAdd();
+  const allSelected = visible.length && visible.every((w) => state.selectedAddWorkIds.has(w.aweme_id));
+  visible.forEach((w) => {
+    if (allSelected) state.selectedAddWorkIds.delete(w.aweme_id);
+    else state.selectedAddWorkIds.add(w.aweme_id);
+  });
+  renderAddWorksList();
+}
+
+function updateAddWorksCount() {
+  const c = state.selectedAddWorkIds.size;
+  document.getElementById("selectedAddWorksCount").textContent = c;
+  document.getElementById("confirmAddWorksBtn").disabled = c === 0;
+}
+
+async function confirmAddWorksToArticle() {
+  if (!state.managingArticle) return;
+  const aweme_ids = Array.from(state.selectedAddWorkIds);
+  if (!aweme_ids.length) return;
+  const data = await api(`/api/articles/${state.managingArticle.id}/chapters/add`, {
+    method: "POST",
+    body: JSON.stringify({ aweme_ids }),
+  });
+  state.managingArticle = data.article;
+  state.selectedAddWorkIds.clear();
+  document.getElementById("editArtSubtitle").value = state.managingArticle.subtitle || "";
+  renderModalChapters();
+  renderAddWorksList();
+  showChaptersStatus(`已追加 ${aweme_ids.length} 篇素材到合集。`, "success");
 }
 
 /* 安全与抖音登录 */
@@ -494,30 +993,6 @@ async function importDouyinCookie() {
   }
 }
 
-async function refreshApiTokenStatus() {
-  try {
-    const data = await api("/api/admin/token");
-    const badge = document.getElementById("apiTokenBadge");
-    badge.textContent = data.configured ? "已启用" : "未配置";
-    badge.style.color = data.configured ? "#1e7e34" : "#78716a";
-  } catch {}
-}
-
-async function generateApiToken() {
-  const data = await api("/api/admin/token", { method: "POST" });
-  const box = document.getElementById("apiTokenDisplay");
-  box.innerHTML = `<strong>请立即复制保存（仅显示一次）：</strong><br/><code>${escapeHtml(data.token)}</code>`;
-  box.classList.remove("hidden");
-  await refreshApiTokenStatus();
-}
-
-async function revokeApiToken() {
-  if (!confirm("确定吊销当前 API Token 吗？")) return;
-  await api("/api/admin/token", { method: "DELETE" });
-  document.getElementById("apiTokenDisplay").classList.add("hidden");
-  await refreshApiTokenStatus();
-}
-
 async function changeAdminPassword() {
   const old_password = document.getElementById("oldPwd").value;
   const new_password = document.getElementById("newPwd").value;
@@ -537,30 +1012,6 @@ async function changeAdminPassword() {
     statusEl.className = "status-banner error";
     statusEl.classList.remove("hidden");
   }
-}
-
-async function refreshApiTokenStatus() {
-  try {
-    const data = await api("/api/admin/token");
-    const badge = document.getElementById("apiTokenBadge");
-    badge.textContent = data.configured ? "已启用" : "未配置";
-    badge.style.color = data.configured ? "#1e7e34" : "#78716a";
-  } catch {}
-}
-
-async function generateApiToken() {
-  const data = await api("/api/admin/token", { method: "POST" });
-  const box = document.getElementById("apiTokenDisplay");
-  box.innerHTML = `<strong>请立即复制保存（仅显示一次）：</strong><br/><code>${escapeHtml(data.token)}</code>`;
-  box.classList.remove("hidden");
-  await refreshApiTokenStatus();
-}
-
-async function revokeApiToken() {
-  if (!confirm("确定吊销当前 API Token 吗？")) return;
-  await api("/api/admin/token", { method: "DELETE" });
-  document.getElementById("apiTokenDisplay").classList.add("hidden");
-  await refreshApiTokenStatus();
 }
 
 function escapeHtml(str) {

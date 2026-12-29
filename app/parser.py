@@ -164,14 +164,26 @@ def export_markdown(article: dict[str, Any]) -> str:
     return "\n".join(parts).strip() + "\n"
 
 
-def _file_to_data_uri(rel_media_url: str) -> str:
-    """Convert a local /media/... path to an inline base64 data URI for standalone HTML export."""
+MAX_INLINE_MEDIA_BYTES = 35 * 1024 * 1024
+
+
+def _file_to_data_uri(
+    rel_media_url: str,
+    budget: dict[str, int] | None = None,
+) -> str:
+    """Convert a validated local /media/... path to an inline base64 data URI."""
     if not rel_media_url or not rel_media_url.startswith("/media/"):
-        return rel_media_url
-    rel = rel_media_url[len("/media/"):]
-    fpath = MEDIA_DIR / rel
-    if not fpath.is_file():
         return ""
+    rel = rel_media_url[len("/media/"):]
+    media_root = MEDIA_DIR.resolve()
+    fpath = (MEDIA_DIR / rel).resolve()
+    if not fpath.is_relative_to(media_root) or not fpath.is_file():
+        return ""
+    size = fpath.stat().st_size
+    if budget is not None:
+        if budget["used"] + size > budget["limit"]:
+            return ""
+        budget["used"] += size
     suffix = fpath.suffix.lower()
     mime = {
         ".jpg": "image/jpeg",
@@ -198,6 +210,7 @@ def export_standalone_html(article: dict[str, Any]) -> str:
     music_counts = Counter(
         ch.get("music_path", "") for ch in chapters if ch.get("music_path")
     )
+    media_budget = {"used": 0, "limit": MAX_INLINE_MEDIA_BYTES}
     shared_bgm_keys: dict[str, str] = {}
     shared_bgm_data: dict[str, str] = {}
     chapter_blocks: list[str] = []
@@ -208,7 +221,7 @@ def export_standalone_html(article: dict[str, Any]) -> str:
             f"<p>{html.escape(p)}</p>" for p in ch_body.split("\n\n") if p.strip()
         )
         cover_src = ch.get("cover_path") or (ch.get("images")[0] if ch.get("images") else "")
-        cover_uri = _file_to_data_uri(cover_src)
+        cover_uri = _file_to_data_uri(cover_src, budget=media_budget)
         cover_html = f'<img class="cover" src="{cover_uri}" alt="封面" />' if cover_uri else ""
 
         music_path = ch.get("music_path", "")
@@ -216,7 +229,7 @@ def export_standalone_html(article: dict[str, Any]) -> str:
         if music_path and music_counts[music_path] >= 2:
             key = shared_bgm_keys.get(music_path)
             if key is None:
-                uri = _file_to_data_uri(music_path)
+                uri = _file_to_data_uri(music_path, budget=media_budget)
                 if uri:
                     key = f"m{len(shared_bgm_keys)}"
                     shared_bgm_keys[music_path] = key
@@ -228,7 +241,7 @@ def export_standalone_html(article: dict[str, Any]) -> str:
                 else ""
             )
         else:
-            music_uri = _file_to_data_uri(music_path)
+            music_uri = _file_to_data_uri(music_path, budget=media_budget)
             audio_html = (
                 f'<div class="audio-box"><span>🎵 {music_label}</span>'
                 f'<audio controls preload="none" src="{music_uri}"></audio></div>'
@@ -243,7 +256,7 @@ def export_standalone_html(article: dict[str, Any]) -> str:
 
     shared_bgm_script = ""
     if shared_bgm_data:
-        safe_json = json.dumps(shared_bgm_data).replace("</", "<\\/")
+        safe_json = json.dumps(shared_bgm_data).replace("<", "\\u003c")
         shared_bgm_script = (
             f"\n<script>\n"
             f"(function(){{const bgm={safe_json};"

@@ -327,6 +327,31 @@ body {
   font-size: 0.88rem;
 }
 .modal-actions { display: flex; justify-content: flex-end; gap: 10px; margin-top: 20px; }
+.modal-card-lg { max-width: 680px; }
+.modal-card-xl { max-width: 840px; }
+
+/* Admin Collection Chapter Manager */
+.inline-meta-row { display: flex; gap: 10px; align-items: center; margin-top: 10px; flex-wrap: wrap; }
+.inline-meta-row .input { flex: 1; min-width: 180px; }
+.add-works-panel { margin-top: 14px; padding: 12px; border: 1px dashed var(--border); border-radius: 10px; background: var(--surface-soft); }
+.admin-chap-list { display: flex; flex-direction: column; gap: 8px; margin-top: 12px; max-height: 44vh; overflow-y: auto; }
+.admin-chap-row { display: flex; align-items: center; gap: 10px; padding: 8px 12px; border: 1px solid var(--border); border-radius: 9px; background: #fff; }
+.admin-chap-num { font-size: 0.78rem; color: var(--muted); min-width: 26px; text-align: right; font-variant-numeric: tabular-nums; }
+.admin-chap-info { flex: 1; min-width: 0; }
+.admin-chap-title { font-size: 0.9rem; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.admin-chap-sub { font-size: 0.76rem; color: var(--muted); margin-top: 2px; }
+
+/* Admin Comments Modal */
+.admin-cmt-list { display: flex; flex-direction: column; gap: 12px; margin-top: 14px; max-height: 52vh; overflow-y: auto; }
+.admin-cmt-thread { background: var(--surface-soft); border: 1px solid var(--border); border-radius: 10px; padding: 10px 12px; }
+.admin-cmt-item { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; }
+.admin-cmt-body { flex: 1; min-width: 0; }
+.admin-cmt-meta { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; font-size: 0.8rem; color: var(--muted); margin-bottom: 4px; }
+.admin-cmt-meta strong { color: var(--text); }
+.admin-cmt-text { font-size: 0.9rem; line-height: 1.55; word-break: break-word; white-space: pre-wrap; }
+.admin-cmt-badge { background: #e8e0d5; color: var(--text); padding: 1px 6px; border-radius: 999px; font-size: 0.72rem; }
+.admin-cmt-badge.author { background: #fdf0eb; color: var(--accent); font-weight: 600; }
+.admin-cmt-replies { margin-top: 10px; padding-left: 14px; border-left: 2px solid var(--border); display: flex; flex-direction: column; gap: 8px; }
 
 @media (max-width: 780px) {
   .reader-layout { flex-direction: column; }

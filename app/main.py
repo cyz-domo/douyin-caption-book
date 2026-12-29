@@ -64,11 +64,27 @@ class ScrapeWorkRequest(BaseModel):
     clean_tags: bool = True
     auto_paragraph: bool = True
     paragraph_indent: bool = False
+    fetch_comments: bool = False
+    max_comments: int = Field(default=30, ge=5, le=100)
+    min_desc_len: int = Field(default=1, ge=0, le=2000)
+
+
+class ScrapeCommentsRequest(BaseModel):
+    max_comments: int = Field(default=30, ge=5, le=100)
+    include_replies: bool = True
+
+
+class BatchScrapeCommentsRequest(BaseModel):
+    aweme_ids: list[str] = Field(default_factory=list, max_length=200)
+    only_missing: bool = False
+    max_comments: int = Field(default=30, ge=5, le=100)
+    include_replies: bool = True
 
 
 class ScrapeAuthorRequest(BaseModel):
     input: str = Field(..., min_length=1)
     max_items: int = Field(default=30, ge=1, le=200)
+    min_desc_len: int = Field(default=1, ge=0, le=2000)
 
 
 class UpdateWorkRequest(BaseModel):
@@ -94,6 +110,37 @@ class UpdateArticleRequest(BaseModel):
     auto_paragraph: bool | None = None
     paragraph_indent: bool | None = None
     chapters: list[dict[str, Any]] | None = None
+
+
+class BatchDeleteArticlesRequest(BaseModel):
+    article_ids: list[int] = Field(..., min_length=1, max_length=500)
+
+
+class ArticleChaptersAddRequest(BaseModel):
+    aweme_ids: list[str] = Field(..., min_length=1, max_length=500)
+
+
+class ArticleChaptersRemoveRequest(BaseModel):
+    chapter_ids: list[int] = Field(..., min_length=1, max_length=500)
+
+
+class ArticleChaptersSortRequest(BaseModel):
+    mode: str = Field(..., pattern="^(time_asc|time_desc)$")
+
+
+def _hydrate_article(article: dict[str, Any]) -> dict[str, Any]:
+    clean_tags = bool(article.get("clean_tags", True))
+    auto_paragraph = bool(article.get("auto_paragraph", True))
+    comments_map = db.list_comments_for_works([ch["aweme_id"] for ch in article["chapters"]])
+    for ch in article["chapters"]:
+        ch["display_title"] = parser.format_chapter_title(ch)
+        ch["display_content"] = parser.format_chapter_text(
+            ch, clean_tags=clean_tags, auto_paragraph=auto_paragraph
+        )
+        c_tree, c_cnt = comments_map.get(ch["aweme_id"], ([], 0))
+        ch["comments"] = c_tree
+        ch["comment_count"] = c_cnt
+    return article
 
 
 # ---------- Public Frontstage Routes ----------
@@ -166,15 +213,7 @@ def api_get_article(article_id: int) -> dict[str, Any]:
     article = db.get_article(article_id)
     if not article:
         raise HTTPException(status_code=404, detail="文章不存在")
-
-    clean_tags = bool(article.get("clean_tags", True))
-    auto_paragraph = bool(article.get("auto_paragraph", True))
-    for ch in article["chapters"]:
-        ch["display_title"] = parser.format_chapter_title(ch)
-        ch["display_content"] = parser.format_chapter_text(
-            ch, clean_tags=clean_tags, auto_paragraph=auto_paragraph
-        )
-    return {"article": article}
+    return {"article": _hydrate_article(article)}
 
 
 @app.get("/api/articles/{article_id}/export")
@@ -346,13 +385,29 @@ async def api_scrape_work(
     _admin: str = Depends(security.require_admin),
 ) -> dict[str, Any]:
     try:
-        work_data = await scraper.scrape_work(req.input)
+        work_data = await scraper.scrape_work(req.input, min_desc_len=req.min_desc_len)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     except Exception as exc:
         raise HTTPException(status_code=500, detail=str(exc)) from exc
 
     saved_work = db.upsert_work(work_data)
+    comment_count = 0
+    if req.fetch_comments:
+        try:
+            raw_comments = await scraper.scrape_work_comments(
+                aweme_id=saved_work["aweme_id"],
+                aweme_type=saved_work.get("aweme_type", "video"),
+                author_id=saved_work.get("author_id", ""),
+                author_name=saved_work.get("author_name", ""),
+                max_comments=req.max_comments,
+                include_replies=True,
+            )
+            db.replace_work_comments(saved_work["aweme_id"], raw_comments)
+            comment_count = db.count_work_comments(saved_work["aweme_id"])
+        except Exception:
+            comment_count = 0
+
     article = None
     if req.auto_create_article:
         article = db.create_article(
@@ -365,7 +420,7 @@ async def api_scrape_work(
             auto_paragraph=req.auto_paragraph,
             paragraph_indent=req.paragraph_indent,
         )
-    return {"work": saved_work, "article": article}
+    return {"work": saved_work, "article": article, "comment_count": comment_count}
 
 
 @app.post("/api/scrape/author")
@@ -373,15 +428,18 @@ async def api_scrape_author(
     req: ScrapeAuthorRequest,
     _admin: str = Depends(security.require_admin),
 ) -> dict[str, Any]:
+    stats: dict[str, int] = {}
     try:
-        works_data = await scraper.scrape_author(req.input, max_items=req.max_items)
+        works_data = await scraper.scrape_author(
+            req.input, max_items=req.max_items, min_desc_len=req.min_desc_len, stats=stats
+        )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     except Exception as exc:
         raise HTTPException(status_code=500, detail=str(exc)) from exc
 
     saved_works = [db.upsert_work(w) for w in works_data]
-    return {"works": saved_works, "count": len(saved_works)}
+    return {"works": saved_works, "count": len(saved_works), "skipped": stats.get("skipped", 0)}
 
 
 @app.get("/api/works")
@@ -415,6 +473,138 @@ def api_delete_work(
     return {"deleted": True}
 
 
+@app.post("/api/works/comments/batch-scrape")
+async def api_batch_scrape_work_comments(
+    req: BatchScrapeCommentsRequest | None = None,
+    _admin: str = Depends(security.require_admin),
+) -> dict[str, Any]:
+    opts = req or BatchScrapeCommentsRequest()
+    targets: list[dict[str, Any]] = []
+    if opts.aweme_ids:
+        seen: set[str] = set()
+        for aid in opts.aweme_ids:
+            if aid in seen:
+                continue
+            seen.add(aid)
+            w = db.get_work(aid)
+            if w:
+                targets.append(w)
+    else:
+        all_works = db.list_works()
+        if opts.only_missing:
+            targets = [w for w in all_works if int(w.get("comment_count") or 0) == 0]
+        else:
+            targets = all_works
+
+    if not targets:
+        return {"total_works": 0, "succeeded": 0, "total_comments": 0, "results": []}
+
+    raw_map, errors_map = await scraper.scrape_works_comments_batch(
+        targets,
+        max_comments=opts.max_comments,
+        include_replies=opts.include_replies,
+    )
+
+    results: list[dict[str, Any]] = []
+    succeeded = 0
+    total_comments = 0
+    for w in targets:
+        aid = w["aweme_id"]
+        if aid in errors_map:
+            results.append(
+                {
+                    "aweme_id": aid,
+                    "title": w.get("title", ""),
+                    "count": 0,
+                    "top_count": 0,
+                    "error": errors_map[aid],
+                }
+            )
+            continue
+        raw_comments = raw_map.get(aid, [])
+        tree = db.replace_work_comments(aid, raw_comments)
+        cnt = db.count_work_comments(aid)
+        succeeded += 1
+        total_comments += cnt
+        results.append(
+            {
+                "aweme_id": aid,
+                "title": w.get("title", ""),
+                "count": cnt,
+                "top_count": len(tree),
+                "error": "",
+            }
+        )
+
+    return {
+        "total_works": len(targets),
+        "succeeded": succeeded,
+        "total_comments": total_comments,
+        "results": results,
+    }
+
+
+@app.get("/api/works/{aweme_id}/comments")
+def api_list_work_comments(
+    aweme_id: str,
+    _admin: str = Depends(security.require_admin),
+) -> dict[str, Any]:
+    if not db.get_work(aweme_id):
+        raise HTTPException(status_code=404, detail="作品不存在")
+    tree = db.list_work_comments(aweme_id)
+    return {
+        "aweme_id": aweme_id,
+        "count": db.count_work_comments(aweme_id),
+        "top_count": len(tree),
+        "comments": tree,
+    }
+
+
+@app.post("/api/works/{aweme_id}/comments/scrape")
+async def api_scrape_work_comments(
+    aweme_id: str,
+    req: ScrapeCommentsRequest | None = None,
+    _admin: str = Depends(security.require_admin),
+) -> dict[str, Any]:
+    work = db.get_work(aweme_id)
+    if not work:
+        raise HTTPException(status_code=404, detail="作品不存在")
+    opts = req or ScrapeCommentsRequest()
+    try:
+        raw_comments = await scraper.scrape_work_comments(
+            aweme_id=aweme_id,
+            aweme_type=work.get("aweme_type", "video"),
+            author_id=work.get("author_id", ""),
+            author_name=work.get("author_name", ""),
+            max_comments=opts.max_comments,
+            include_replies=opts.include_replies,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=str(exc)) from exc
+
+    tree = db.replace_work_comments(aweme_id, raw_comments)
+    return {
+        "aweme_id": aweme_id,
+        "count": db.count_work_comments(aweme_id),
+        "top_count": len(tree),
+        "comments": tree,
+    }
+
+
+@app.delete("/api/comments/{cid}")
+def api_delete_comment(
+    cid: str,
+    _admin: str = Depends(security.require_admin),
+) -> dict[str, bool]:
+    if not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", cid):
+        raise HTTPException(status_code=400, detail="无效的评论 ID")
+    if not db.delete_comment(cid):
+        raise HTTPException(status_code=404, detail="评论不存在")
+    return {"deleted": True}
+
+
 @app.post("/api/articles")
 def api_create_article(
     req: CreateArticleRequest,
@@ -436,6 +626,51 @@ def api_create_article(
     return {"article": article}
 
 
+@app.post("/api/articles/batch-delete")
+def api_batch_delete_articles(
+    req: BatchDeleteArticlesRequest,
+    _admin: str = Depends(security.require_admin),
+) -> dict[str, int]:
+    deleted = db.batch_delete_articles(req.article_ids)
+    return {"deleted_count": deleted}
+
+
+@app.post("/api/articles/{article_id}/chapters/add")
+def api_add_article_chapters(
+    article_id: int,
+    req: ArticleChaptersAddRequest,
+    _admin: str = Depends(security.require_admin),
+) -> dict[str, Any]:
+    updated = db.add_article_chapters(article_id, req.aweme_ids)
+    if not updated:
+        raise HTTPException(status_code=404, detail="文章不存在")
+    return {"article": _hydrate_article(updated)}
+
+
+@app.post("/api/articles/{article_id}/chapters/remove")
+def api_remove_article_chapters(
+    article_id: int,
+    req: ArticleChaptersRemoveRequest,
+    _admin: str = Depends(security.require_admin),
+) -> dict[str, Any]:
+    updated = db.remove_article_chapters(article_id, req.chapter_ids)
+    if not updated:
+        raise HTTPException(status_code=404, detail="文章不存在")
+    return {"article": _hydrate_article(updated)}
+
+
+@app.post("/api/articles/{article_id}/chapters/sort")
+def api_sort_article_chapters(
+    article_id: int,
+    req: ArticleChaptersSortRequest,
+    _admin: str = Depends(security.require_admin),
+) -> dict[str, Any]:
+    updated = db.sort_article_chapters(article_id, req.mode)
+    if not updated:
+        raise HTTPException(status_code=404, detail="文章不存在")
+    return {"article": _hydrate_article(updated)}
+
+
 @app.patch("/api/articles/{article_id}")
 def api_update_article(
     article_id: int,
@@ -446,14 +681,7 @@ def api_update_article(
     updated = db.update_article(article_id, payload)
     if not updated:
         raise HTTPException(status_code=404, detail="文章不存在")
-    clean_tags = bool(updated.get("clean_tags", True))
-    auto_paragraph = bool(updated.get("auto_paragraph", True))
-    for ch in updated["chapters"]:
-        ch["display_title"] = parser.format_chapter_title(ch)
-        ch["display_content"] = parser.format_chapter_text(
-            ch, clean_tags=clean_tags, auto_paragraph=auto_paragraph
-        )
-    return {"article": updated}
+    return {"article": _hydrate_article(updated)}
 
 
 @app.delete("/api/articles/{article_id}")

@@ -60,6 +60,7 @@
               <label class="checkbox-label"><input type="checkbox" id="optCleanTags" checked /> 清理末尾 #标签</label>
               <label class="checkbox-label"><input type="checkbox" id="optAutoParagraph" checked /> 长段落智能分段</label>
               <label class="checkbox-label"><input type="checkbox" id="optIndent" /> 首行缩进</label>
+              <label class="checkbox-label"><input type="checkbox" id="optFetchComments" /> 顺带采集评论</label>
             </div>
             <button id="scrapeWorkBtn" class="btn btn-primary btn-block" onclick="scrapeSingleWork()">采集并发布文章</button>
           </div>
@@ -75,6 +76,14 @@
                   <option value="30" selected>30 条</option>
                   <option value="50">50 条</option>
                   <option value="100">100 条</option>
+                </select>
+              </label>
+              <label>简介过滤：
+                <select id="authorMinDescLen" class="select">
+                  <option value="1" selected>跳过无简介</option>
+                  <option value="50">≥ 50 字</option>
+                  <option value="100">≥ 100 字</option>
+                  <option value="0">不过滤</option>
                 </select>
               </label>
             </div>
@@ -101,9 +110,11 @@
               <option value="time_desc">发布时间倒序</option>
             </select>
             <button class="btn btn-outline btn-sm" onclick="toggleSelectAllWorks()">全选 / 取消</button>
+            <button id="batchCommentsBtn" class="btn btn-outline btn-sm" disabled onclick="batchScrapeSelectedComments()">批量采评论 (<span id="selectedCmtCount">0</span>)</button>
             <button id="mergeBtn" class="btn btn-primary" disabled onclick="openMergeModal()">合并为合集 (<span id="selectedCount">0</span>)</button>
           </div>
         </div>
+        <div id="worksStatus" class="status-banner hidden" style="margin-bottom:14px;"></div>
         <div id="worksList" class="works-list"></div>
       </section>
 
@@ -112,7 +123,12 @@
         <div class="section-head">
           <div>
             <h1>已发布文章管理</h1>
-            <p class="muted">调整排版选项、编辑标题或删除文章（前台仅展示此列表中的文章）</p>
+            <p class="muted">支持批量删除文章，或点击「管理章节」批量移出/追加/排序/采评论</p>
+          </div>
+          <div class="toolbar">
+            <input id="articlesSearch" class="input search-input" type="search" placeholder="搜索文章标题或作者..." oninput="renderAdminArticles()" />
+            <button class="btn btn-outline btn-sm" onclick="toggleSelectAllArticles()">全选 / 取消</button>
+            <button id="batchDeleteArticlesBtn" class="btn btn-danger btn-sm" disabled onclick="batchDeleteSelectedArticles()">批量删除 (<span id="selectedArticlesCount">0</span>)</button>
           </div>
         </div>
         <div id="adminArticlesList" class="works-list"></div>
@@ -176,6 +192,69 @@
       <div class="modal-actions">
         <button class="btn btn-outline" onclick="closeEditWorkModal()">取消</button>
         <button class="btn btn-primary" onclick="saveEditWork()">保存修改</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 评论管理弹窗 -->
+  <div id="commentsModal" class="modal hidden">
+    <div class="modal-card modal-card-lg">
+      <h3>作品评论管理</h3>
+      <p id="commentsModalSubtitle" class="muted"></p>
+      <div class="options-row">
+        <label>采集条数：
+          <select id="scrapeCommentsMax" class="select">
+            <option value="20">20 条</option>
+            <option value="30" selected>30 条</option>
+            <option value="50">50 条</option>
+          </select>
+        </label>
+        <button id="scrapeCommentsBtn" class="btn btn-primary btn-sm" onclick="scrapeWorkCommentsNow()">采集 / 刷新评论</button>
+      </div>
+      <div id="commentsModalStatus" class="status-banner hidden"></div>
+      <div id="adminCommentsList" class="admin-cmt-list"></div>
+      <div class="modal-actions">
+        <button class="btn btn-outline" onclick="closeCommentsModal()">关闭</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 合集章节批量管理弹窗 -->
+  <div id="manageChaptersModal" class="modal hidden">
+    <div class="modal-card modal-card-xl">
+      <h3>管理合集 / 章节</h3>
+      <div class="inline-meta-row">
+        <input id="editArtTitle" class="input" type="text" placeholder="文章 / 合集标题" />
+        <input id="editArtSubtitle" class="input" type="text" style="max-width:200px;" placeholder="副标题" />
+        <button class="btn btn-secondary btn-sm" onclick="saveArticleMeta()">保存标题</button>
+      </div>
+      <div class="toolbar" style="margin-top:12px;">
+        <input id="modalChapSearch" class="input search-input" type="search" placeholder="筛选章节标题..." oninput="renderModalChapters()" />
+        <button class="btn btn-outline btn-sm" onclick="toggleSelectAllChapters()">全选 / 取消</button>
+        <button class="btn btn-outline btn-sm" onclick="selectShortChapters(200)">选短章 (&lt;200字)</button>
+        <button class="btn btn-outline btn-sm" onclick="sortModalChapters('time_asc')">时间正序</button>
+        <button class="btn btn-outline btn-sm" onclick="sortModalChapters('time_desc')">时间倒序</button>
+        <button id="batchChapCommentsBtn" class="btn btn-outline btn-sm" disabled onclick="batchScrapeChapterComments()">批量采评论</button>
+        <button id="batchRemoveChapBtn" class="btn btn-danger btn-sm" disabled onclick="batchRemoveSelectedChapters()">移出选中 (<span id="selectedChapCount">0</span>)</button>
+        <button class="btn btn-primary btn-sm" onclick="toggleAddWorksPanel()">+ 追加素材</button>
+      </div>
+
+      <div id="addWorksPanel" class="add-works-panel hidden">
+        <div class="toolbar" style="margin-bottom:8px;">
+          <select id="addWorksAuthorFilter" class="select" onchange="renderAddWorksList()">
+            <option value="">全部作者</option>
+          </select>
+          <input id="addWorksSearch" class="input search-input" type="search" placeholder="搜索待追加素材..." oninput="renderAddWorksList()" />
+          <button class="btn btn-outline btn-sm" onclick="toggleSelectAllAddWorks()">全选可追加</button>
+          <button id="confirmAddWorksBtn" class="btn btn-primary btn-sm" disabled onclick="confirmAddWorksToArticle()">确认追加 (<span id="selectedAddWorksCount">0</span>)</button>
+        </div>
+        <div id="addWorksList" class="admin-chap-list" style="max-height:220px;"></div>
+      </div>
+
+      <div id="chaptersModalStatus" class="status-banner hidden"></div>
+      <div id="modalChaptersList" class="admin-chap-list"></div>
+      <div class="modal-actions">
+        <button class="btn btn-outline" onclick="closeManageChaptersModal()">关闭</button>
       </div>
     </div>
   </div>

@@ -103,6 +103,33 @@
       <circle cx="12" cy="12" r="9" />
       <path d="M12 7v5l3 2" />
     </symbol>
+    <symbol id="ic-message" viewBox="0 0 24 24">
+      <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2Z" />
+    </symbol>
+    <symbol id="ic-heart" viewBox="0 0 24 24">
+      <path d="M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 0 0 0-7.78Z" />
+    </symbol>
+    <symbol id="ic-chevron-down" viewBox="0 0 24 24">
+      <path d="m6 9 6 6 6-6" />
+    </symbol>
+    <symbol id="ic-external-link" viewBox="0 0 24 24">
+      <path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6" />
+      <path d="M15 3h6v6" />
+      <path d="M10 14 21 3" />
+    </symbol>
+    <symbol id="ic-grid" viewBox="0 0 24 24">
+      <rect x="3" y="3" width="7" height="7" rx="1.5" />
+      <rect x="14" y="3" width="7" height="7" rx="1.5" />
+      <rect x="3" y="14" width="7" height="7" rx="1.5" />
+      <rect x="14" y="14" width="7" height="7" rx="1.5" />
+    </symbol>
+    <symbol id="ic-rows" viewBox="0 0 24 24">
+      <path d="M3 6h18M3 12h18M3 18h18" />
+    </symbol>
+    <symbol id="ic-sort" viewBox="0 0 24 24">
+      <path d="m7 15 5 5 5-5" />
+      <path d="m7 9 5-5 5 5" />
+    </symbol>
   </svg>
 
   <div id="readProgress" class="read-progress" aria-hidden="true"></div>
@@ -117,10 +144,13 @@
         </button>
       </div>
 
-      <!-- Reader mode left -->
+      <!-- Reader / Collection mode left -->
       <div id="navReaderLeft" class="topbar-group topbar-left hidden">
         <button class="icon-btn" type="button" onclick="backToLibrary()" title="返回书架" aria-label="返回书架">
           <svg class="ic" aria-hidden="true"><use href="#ic-arrow-left" /></svg>
+        </button>
+        <button id="collectionOverviewBtn" class="icon-btn hidden" type="button" onclick="openCollectionOverview()" title="合集目录总览" aria-label="合集目录总览">
+          <svg class="ic" aria-hidden="true"><use href="#ic-grid" /></svg>
         </button>
         <button id="tocToggleBtn" class="icon-btn hidden" type="button" onclick="toggleToc()" title="目录" aria-label="切换目录" aria-expanded="false">
           <svg class="ic" aria-hidden="true"><use href="#ic-list" /></svg>
@@ -157,11 +187,13 @@
           </a>
         </div>
 
+        <!-- Global Reading & Appearance Settings (visible on both Library and Reader) -->
+        <button id="typoTrigger" class="icon-btn" type="button" popovertarget="typoPopover" title="阅读与外观设置" aria-label="阅读与外观设置">
+          <svg class="ic" aria-hidden="true"><use href="#ic-type" /></svg>
+        </button>
+
         <!-- Reader mode right -->
         <div id="navReaderRight" class="topbar-group hidden">
-          <button id="typoTrigger" class="icon-btn" type="button" popovertarget="typoPopover" title="排版与主题" aria-label="排版与主题">
-            <svg class="ic" aria-hidden="true"><use href="#ic-type" /></svg>
-          </button>
           <button id="exportTrigger" class="icon-btn" type="button" popovertarget="exportPopover" title="导出" aria-label="导出文章">
             <svg class="ic" aria-hidden="true"><use href="#ic-download" /></svg>
           </button>
@@ -172,8 +204,16 @@
 
   <div id="scrollSentinel" class="scroll-sentinel" aria-hidden="true"></div>
 
-  <!-- Typography & Theme Popover -->
+  <!-- Global Reading & Appearance Settings Popover -->
   <div id="typoPopover" class="tool-popover" popover="auto">
+    <div class="popover-row">
+      <span class="popover-label">纸色</span>
+      <div class="swatches">
+        <button class="swatch swatch-paper" type="button" data-theme="paper" onclick="changeTheme('paper')" title="暖纸" aria-label="暖纸主题"></button>
+        <button class="swatch swatch-green" type="button" data-theme="green" onclick="changeTheme('green')" title="护眼绿" aria-label="护眼绿主题"></button>
+        <button class="swatch swatch-dark" type="button" data-theme="dark" onclick="changeTheme('dark')" title="夜间" aria-label="夜间主题"></button>
+      </div>
+    </div>
     <div class="popover-row">
       <span class="popover-label">字号</span>
       <div class="stepper">
@@ -187,14 +227,6 @@
       </div>
     </div>
     <div class="popover-row">
-      <span class="popover-label">纸色</span>
-      <div class="swatches">
-        <button class="swatch swatch-paper" type="button" data-theme="paper" onclick="changeTheme('paper')" title="暖纸" aria-label="暖纸主题"></button>
-        <button class="swatch swatch-green" type="button" data-theme="green" onclick="changeTheme('green')" title="护眼绿" aria-label="护眼绿主题"></button>
-        <button class="swatch swatch-dark" type="button" data-theme="dark" onclick="changeTheme('dark')" title="夜间" aria-label="夜间主题"></button>
-      </div>
-    </div>
-    <div class="popover-row">
       <span class="popover-label">字体</span>
       <div class="segmented">
         <button class="seg-btn seg-btn-serif" type="button" data-font="serif" onclick="changeFontFamily('serif')" title="宋体衬线">宋</button>
@@ -203,9 +235,11 @@
     </div>
     <div class="popover-row">
       <span class="popover-label">首行缩进</span>
-      <button id="indentToggleBtn" class="icon-btn icon-btn-sm" type="button" onclick="toggleIndent()" title="切换首行缩进" aria-label="切换首行缩进" aria-pressed="false">
-        <svg class="ic" aria-hidden="true"><use href="#ic-indent" /></svg>
-      </button>
+      <button id="indentToggleBtn" class="switch-btn" type="button" role="switch" aria-checked="false" onclick="toggleIndent()" title="首行缩进" aria-label="首行缩进"></button>
+    </div>
+    <div class="popover-row">
+      <span class="popover-label">自动播放声音</span>
+      <button id="autoPlayToggleBtn" class="switch-btn" type="button" role="switch" aria-checked="true" onclick="toggleAutoPlayBgm()" title="进入文章自动播放背景音乐" aria-label="进入文章自动播放背景音乐"></button>
     </div>
   </div>
 
@@ -235,6 +269,32 @@
       </section>
     </section>
 
+    <!-- Collection Overview View -->
+    <section id="view-collection" class="view-panel">
+      <div id="collectionHero" class="collection-hero"></div>
+      <div class="collection-toolbar">
+        <div class="chap-search-box">
+          <svg class="ic ic-sm" aria-hidden="true"><use href="#ic-search" /></svg>
+          <input id="chapSearchInput" class="search-input" type="search" placeholder="筛选章节标题或内容..." aria-label="筛选章节" oninput="renderCollectionChapters()" />
+        </div>
+        <div class="collection-actions">
+          <span id="collectionResultCount" class="shelf-count"></span>
+          <button id="chapSortBtn" class="icon-btn icon-btn-sm" type="button" onclick="toggleCollectionSort()" title="切换正序/倒序" aria-label="切换正序或倒序">
+            <svg class="ic" aria-hidden="true"><use href="#ic-sort" /></svg>
+          </button>
+          <div class="segmented" role="group" aria-label="合集视图切换">
+            <button class="seg-btn seg-icon-btn active" type="button" data-cview="grid" onclick="setCollectionView('grid')" title="卡片视图" aria-label="卡片视图">
+              <svg class="ic ic-sm" aria-hidden="true"><use href="#ic-grid" /></svg>
+            </button>
+            <button class="seg-btn seg-icon-btn" type="button" data-cview="list" onclick="setCollectionView('list')" title="目录视图" aria-label="目录视图">
+              <svg class="ic ic-sm" aria-hidden="true"><use href="#ic-rows" /></svg>
+            </button>
+          </div>
+        </div>
+      </div>
+      <div id="collectionChapters" class="chap-grid"></div>
+    </section>
+
     <!-- Reader View -->
     <section id="view-reader" class="view-panel">
       <div class="reader-shell">
@@ -245,14 +305,20 @@
               <svg class="ic" aria-hidden="true"><use href="#ic-x" /></svg>
             </button>
           </div>
+          <input id="tocSearchInput" class="toc-search-input" type="search" placeholder="筛选章节..." aria-label="筛选目录章节" oninput="renderChapterSidebar()" />
           <nav id="chapterNavList" class="chapter-nav-list"></nav>
         </aside>
 
+        <div class="reader-main-col">
         <article class="reader-paper">
           <header class="reader-head">
             <h1 id="readerTitle" class="reader-title"></h1>
             <div class="reader-meta-row">
               <span id="readerMeta"></span>
+              <a id="readerSourceLink" class="reader-source-link hidden" target="_blank" rel="noopener noreferrer" title="在抖音查看原作品" aria-label="在抖音查看原作品">
+                <svg class="ic ic-sm" aria-hidden="true"><use href="#ic-external-link" /></svg>
+                <span>原作品</span>
+              </a>
               <button id="readerBgmPill" class="reader-bgm-pill hidden" type="button" onclick="togglePlayPause()" title="点击播放背景音乐">
                 <svg class="ic ic-sm" aria-hidden="true"><use href="#ic-music" /></svg>
                 <span id="readerBgmName"></span>
@@ -300,6 +366,22 @@
             </button>
           </footer>
         </article>
+
+        <section id="readerComments" class="comments-panel hidden" aria-label="评论区">
+          <div class="comments-head">
+            <div class="comments-title-group">
+              <svg class="ic ic-sm" aria-hidden="true"><use href="#ic-message" /></svg>
+              <h2 class="comments-title">评论</h2>
+              <span id="commentsCount" class="comments-count"></span>
+            </div>
+            <div class="segmented" role="group" aria-label="评论筛选">
+              <button class="seg-btn active" type="button" data-filter="all" onclick="setCommentFilter('all')">全部</button>
+              <button class="seg-btn" type="button" data-filter="author" onclick="setCommentFilter('author')">只看作者</button>
+            </div>
+          </div>
+          <div id="commentsList" class="comments-list"></div>
+        </section>
+        </div>
       </div>
     </section>
   </main>

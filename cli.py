@@ -119,9 +119,14 @@ def _run_remote(args: argparse.Namespace) -> None:
                     "clean_tags": not args.no_clean_tags,
                     "auto_paragraph": not args.no_auto_paragraph,
                     "paragraph_indent": args.indent,
+                    "fetch_comments": args.comments,
+                    "max_comments": args.max_comments,
+                    "min_desc_len": args.min_desc_len,
                 },
             )
             out: dict[str, Any] = {"work": _work_summary(res["work"])}
+            if args.comments:
+                out["comment_count"] = res.get("comment_count", 0)
             if res.get("article"):
                 out["article"] = {
                     "id": res["article"]["id"],
@@ -135,13 +140,14 @@ def _run_remote(args: argparse.Namespace) -> None:
                 token,
                 "POST",
                 "/api/scrape/author",
-                {"input": args.target, "max_items": args.max},
+                {"input": args.target, "max_items": args.max, "min_desc_len": args.min_desc_len},
             )
             works = res.get("works") or []
             out = {
                 "author_id": works[0]["author_id"] if works else "",
                 "author_name": works[0]["author_name"] if works else "",
                 "count": len(works),
+                "skipped": res.get("skipped", 0),
                 "works": [_work_summary(w) for w in works],
             }
             if args.merge_title and works:
@@ -200,6 +206,42 @@ def _run_remote(args: argparse.Namespace) -> None:
             _print_json({"updated": True, "work": _work_summary(res["work"])})
         elif args.action == "delete":
             _print_json(_remote_request(server, token, "DELETE", f"/api/works/{args.aweme_id}"))
+        elif args.action == "comments":
+            if len(args.aweme_ids) == 1 and not args.all and not args.only_missing:
+                aid = args.aweme_ids[0]
+                if args.scrape:
+                    res = _remote_request(
+                        server,
+                        token,
+                        "POST",
+                        f"/api/works/{aid}/comments/scrape",
+                        {"max_comments": args.max, "include_replies": not args.no_replies},
+                    )
+                else:
+                    res = _remote_request(server, token, "GET", f"/api/works/{aid}/comments")
+                _print_json(res)
+            else:
+                if not args.scrape:
+                    print(
+                        json.dumps({"error": "批量模式请加上 --scrape 参数；查看单作品请传入单个 aweme_id"}, ensure_ascii=False),
+                        file=sys.stderr,
+                    )
+                    sys.exit(1)
+                res = _remote_request(
+                    server,
+                    token,
+                    "POST",
+                    "/api/works/comments/batch-scrape",
+                    {
+                        "aweme_ids": args.aweme_ids,
+                        "only_missing": args.only_missing,
+                        "max_comments": args.max,
+                        "include_replies": not args.no_replies,
+                    },
+                )
+                _print_json(res)
+        elif args.action == "delete-comment":
+            _print_json(_remote_request(server, token, "DELETE", f"/api/comments/{args.cid}"))
 
     elif args.group == "articles":
         if args.action == "list":
@@ -247,9 +289,22 @@ def _run_local(args: argparse.Namespace) -> None:
 
     elif args.group == "scrape":
         if args.action == "work":
-            work = asyncio.run(scraper.scrape_work(args.target))
+            work = asyncio.run(scraper.scrape_work(args.target, min_desc_len=args.min_desc_len))
             saved = db.upsert_work(work)
             result: dict[str, Any] = {"work": _work_summary(saved)}
+            if args.comments:
+                raw_comments = asyncio.run(
+                    scraper.scrape_work_comments(
+                        aweme_id=saved["aweme_id"],
+                        aweme_type=saved.get("aweme_type", "video"),
+                        author_id=saved.get("author_id", ""),
+                        author_name=saved.get("author_name", ""),
+                        max_comments=args.max_comments,
+                        include_replies=True,
+                    )
+                )
+                db.replace_work_comments(saved["aweme_id"], raw_comments)
+                result["comment_count"] = db.count_work_comments(saved["aweme_id"])
             if args.publish:
                 art = db.create_article(
                     title=saved["title"],
@@ -264,12 +319,18 @@ def _run_local(args: argparse.Namespace) -> None:
                 result["article"] = {"id": art["id"], "title": art["title"], "url": f"/?article={art['id']}"}
             _print_json(result)
         elif args.action == "author":
-            works = asyncio.run(scraper.scrape_author(args.target, max_items=args.max))
+            stats: dict[str, int] = {}
+            works = asyncio.run(
+                scraper.scrape_author(
+                    args.target, max_items=args.max, min_desc_len=args.min_desc_len, stats=stats
+                )
+            )
             saved = [db.upsert_work(w) for w in works]
             result = {
                 "author_id": saved[0]["author_id"] if saved else "",
                 "author_name": saved[0]["author_name"] if saved else "",
                 "count": len(saved),
+                "skipped": stats.get("skipped", 0),
                 "works": [_work_summary(w) for w in saved],
             }
             if args.merge_title and saved:
@@ -319,6 +380,85 @@ def _run_local(args: argparse.Namespace) -> None:
             _print_json({"updated": bool(updated), "work": _work_summary(updated) if updated else None})
         elif args.action == "delete":
             _print_json({"deleted": db.delete_work(args.aweme_id)})
+        elif args.action == "comments":
+            if len(args.aweme_ids) == 1 and not args.all and not args.only_missing:
+                aid = args.aweme_ids[0]
+                work = db.get_work(aid)
+                if not work:
+                    print(json.dumps({"error": "作品不存在"}, ensure_ascii=False), file=sys.stderr)
+                    sys.exit(1)
+                if args.scrape:
+                    raw_comments = asyncio.run(
+                        scraper.scrape_work_comments(
+                            aweme_id=aid,
+                            aweme_type=work.get("aweme_type", "video"),
+                            author_id=work.get("author_id", ""),
+                            author_name=work.get("author_name", ""),
+                            max_comments=args.max,
+                            include_replies=not args.no_replies,
+                        )
+                    )
+                    tree = db.replace_work_comments(aid, raw_comments)
+                else:
+                    tree = db.list_work_comments(aid)
+                _print_json(
+                    {
+                        "aweme_id": aid,
+                        "count": db.count_work_comments(aid),
+                        "top_count": len(tree),
+                        "comments": tree,
+                    }
+                )
+            else:
+                if not args.scrape:
+                    print(
+                        json.dumps({"error": "批量模式请加上 --scrape 参数；查看单作品请传入单个 aweme_id"}, ensure_ascii=False),
+                        file=sys.stderr,
+                    )
+                    sys.exit(1)
+                if args.aweme_ids:
+                    targets = [w for aid in dict.fromkeys(args.aweme_ids) if (w := db.get_work(aid))]
+                else:
+                    all_works = db.list_works()
+                    targets = (
+                        [w for w in all_works if int(w.get("comment_count") or 0) == 0]
+                        if args.only_missing
+                        else all_works
+                    )
+                raw_map, errors_map = asyncio.run(
+                    scraper.scrape_works_comments_batch(
+                        targets,
+                        max_comments=args.max,
+                        include_replies=not args.no_replies,
+                    )
+                )
+                results = []
+                succeeded = 0
+                total_comments = 0
+                for w in targets:
+                    aid = w["aweme_id"]
+                    if aid in errors_map:
+                        results.append(
+                            {"aweme_id": aid, "title": w.get("title", ""), "count": 0, "top_count": 0, "error": errors_map[aid]}
+                        )
+                        continue
+                    tree = db.replace_work_comments(aid, raw_map.get(aid, []))
+                    cnt = db.count_work_comments(aid)
+                    succeeded += 1
+                    total_comments += cnt
+                    results.append(
+                        {"aweme_id": aid, "title": w.get("title", ""), "count": cnt, "top_count": len(tree), "error": ""}
+                    )
+                _print_json(
+                    {
+                        "total_works": len(targets),
+                        "succeeded": succeeded,
+                        "total_comments": total_comments,
+                        "results": results,
+                    }
+                )
+        elif args.action == "delete-comment":
+            _print_json({"deleted": db.delete_comment(args.cid)})
 
     elif args.group == "articles":
         if args.action == "list":
@@ -366,10 +506,14 @@ def main() -> None:
     sw.add_argument("--no-clean-tags", action="store_true", help="保留末尾 #标签")
     sw.add_argument("--no-auto-paragraph", action="store_true", help="关闭智能分段")
     sw.add_argument("--indent", action="store_true", help="开启首行缩进")
+    sw.add_argument("--comments", action="store_true", help="顺带采集热评与作者互动")
+    sw.add_argument("--max-comments", type=int, default=30, help="最大主评论采集条数 (默认 30)")
+    sw.add_argument("--min-desc-len", type=int, default=1, help="最小有效简介字数（默认 1，跳过无简介作品；设 0 不过滤）")
 
     sa = scrape_sub.add_parser("author", help="批量采集作者主页作品")
     sa.add_argument("target", help="作者主页链接或 sec_user_id")
     sa.add_argument("--max", type=int, default=30, help="最大采集条数 (默认 30)")
+    sa.add_argument("--min-desc-len", type=int, default=1, help="最小有效简介字数（默认 1，跳过无简介作品；设 0 不过滤）")
     sa.add_argument("--merge-title", default="", help="将采集到的作品按时间正序合并发布为合集")
     sa.add_argument("--publish-each", action="store_true", help="将每个作品分别发布为独立文章")
     sa.add_argument("--no-clean-tags", action="store_true", help="保留末尾 #标签")
@@ -387,6 +531,15 @@ def main() -> None:
     we.add_argument("--desc", default=None, help="新正文简介")
     wd = works_sub.add_parser("delete", help="删除素材")
     wd.add_argument("aweme_id", help="作品 ID")
+    wc = works_sub.add_parser("comments", help="查看或采集作品评论（支持批量）")
+    wc.add_argument("aweme_ids", nargs="*", help="一个或多个作品 ID；留空可配合 --all / --only-missing 批量采集")
+    wc.add_argument("--scrape", action="store_true", help="从抖音重新采集并更新评论")
+    wc.add_argument("--all", action="store_true", help="批量采集所有作品的评论")
+    wc.add_argument("--only-missing", action="store_true", help="仅批量补采当前无评论的作品")
+    wc.add_argument("--max", type=int, default=30, help="最大主评论条数 (默认 30)")
+    wc.add_argument("--no-replies", action="store_true", help="不展开二级子回复")
+    wcd = works_sub.add_parser("delete-comment", help="删除单条评论（含其子回复）")
+    wcd.add_argument("cid", help="评论 ID")
 
     art_p = sub.add_parser("articles", help="文章管理与发布")
     art_sub = art_p.add_subparsers(dest="action", required=True)

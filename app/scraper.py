@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+import re
 import shutil
 from pathlib import Path
 from typing import Any
@@ -17,7 +18,7 @@ from app.config import (
     IMAGES_DIR,
     LOGIN_MARKER_PATH,
 )
-from app.parser import extract_aweme_id, extract_title, parse_input_target
+from app.parser import clean_douyin_text, extract_aweme_id, extract_title, parse_input_target
 from app.security import sanitize_aweme_id, validate_douyin_url
 
 _profile_lock = asyncio.Lock()
@@ -340,7 +341,9 @@ async def download_work_media(work: dict[str, Any]) -> dict[str, Any]:
     async with httpx.AsyncClient(timeout=25.0, headers=headers, trust_env=False) as client:
         if work.get("cover_url"):
             dest = COVERS_DIR / f"{aweme_id}.jpg"
-            if await _download_file(client, work["cover_url"], dest):
+            if dest.is_file() and dest.stat().st_size > 256:
+                cover_path = f"/media/covers/{aweme_id}.jpg"
+            elif await _download_file(client, work["cover_url"], dest):
                 cover_path = f"/media/covers/{aweme_id}.jpg"
 
         if work.get("music_url"):
@@ -393,7 +396,12 @@ async def _scrape_via_iesdouyin(aweme_id: str, is_note: bool) -> dict[str, Any] 
     return None
 
 
-async def scrape_work(raw_input: str) -> dict[str, Any]:
+def _effective_desc_len(raw_desc: str) -> int:
+    """Return length of description text after stripping hashtags/mentions and whitespace."""
+    return len(clean_douyin_text(raw_desc, clean_tags=True, auto_paragraph=False).strip())
+
+
+async def scrape_work(raw_input: str, min_desc_len: int = 1) -> dict[str, Any]:
     """Scrape a single Douyin work (video or note) from a share text, short URL, or web URL."""
     parsed = parse_input_target(raw_input)
     if parsed["kind"] != "work_url":
@@ -478,10 +486,19 @@ async def scrape_work(raw_input: str) -> dict[str, Any]:
         )
 
     work = _parse_aweme_dict(captured_aweme, source_url=target_url)
+    if min_desc_len > 0 and _effective_desc_len(work.get("raw_desc", "")) < min_desc_len:
+        raise ValueError(
+            f"该作品没有正文简介（或有效字数不足 {min_desc_len} 字），已跳过采集。"
+        )
     return await download_work_media(work)
 
 
-async def scrape_author(author_input: str, max_items: int = 30) -> list[dict[str, Any]]:
+async def scrape_author(
+    author_input: str,
+    max_items: int = 30,
+    min_desc_len: int = 1,
+    stats: dict[str, int] | None = None,
+) -> list[dict[str, Any]]:
     """Scrape works from a Douyin author profile URL or sec_user_id."""
     parsed = parse_input_target(author_input)
     if parsed["kind"] != "author":
@@ -525,14 +542,41 @@ async def scrape_author(author_input: str, max_items: int = 30) -> list[dict[str
 
             stagnant_rounds = 0
             prev_count = 0
-            for _ in range(25):
-                await asyncio.sleep(1.0)
-                if len(collected) >= max_items or not has_more:
+            max_rounds = max(30, (max_items // 5) + 25)
+            for _ in range(max_rounds):
+                await asyncio.sleep(1.1)
+                valid_so_far = sum(
+                    1
+                    for w in collected.values()
+                    if min_desc_len <= 0 or _effective_desc_len(w.get("raw_desc", "")) >= min_desc_len
+                )
+                if valid_so_far >= max_items or not has_more:
                     break
-                await page.evaluate("window.scrollTo(0, document.body.scrollHeight)")
+                await page.evaluate(
+                    """() => {
+                        let best = null;
+                        let bestDelta = 50;
+                        for (const el of document.querySelectorAll('div, main, section')) {
+                            const cs = getComputedStyle(el);
+                            if (cs.overflowY === 'auto' || cs.overflowY === 'scroll' || cs.overflowY === 'overlay') {
+                                const delta = el.scrollHeight - el.clientHeight;
+                                if (delta > bestDelta) {
+                                    bestDelta = delta;
+                                    best = el;
+                                }
+                            }
+                        }
+                        if (best) {
+                            best.scrollTop = best.scrollHeight;
+                            best.dispatchEvent(new Event('scroll', { bubbles: true }));
+                        } else {
+                            window.scrollTo(0, document.documentElement.scrollHeight || document.body.scrollHeight);
+                        }
+                    }"""
+                )
                 if len(collected) == prev_count:
                     stagnant_rounds += 1
-                    if stagnant_rounds >= 4:
+                    if stagnant_rounds >= 8:
                         break
                 else:
                     stagnant_rounds = 0
@@ -558,7 +602,20 @@ async def scrape_author(author_input: str, max_items: int = 30) -> list[dict[str
             "未采集到该作者的作品，可能需要先完成「扫码登录抖音」或检查作者 ID 是否正确。"
         )
 
-    works = list(collected.values())[:max_items]
+    all_works = list(collected.values())
+    if min_desc_len > 0:
+        valid_works = [
+            w for w in all_works if _effective_desc_len(w.get("raw_desc", "")) >= min_desc_len
+        ]
+        skipped = len(all_works) - len(valid_works)
+    else:
+        valid_works = all_works
+        skipped = 0
+    if stats is not None:
+        stats["skipped"] = skipped
+    works = valid_works[:max_items]
+    if not works:
+        return []
     # Download media concurrently in small batches
     sem = asyncio.Semaphore(5)
 
@@ -567,3 +624,308 @@ async def scrape_author(author_input: str, max_items: int = 30) -> list[dict[str
             return await download_work_media(w)
 
     return await asyncio.gather(*[_dl(w) for w in works])
+
+
+def _is_author_comment(
+    raw: dict[str, Any], author_sec_uid: str = "", author_name: str = ""
+) -> bool:
+    user = raw.get("user") or {}
+    u_sec = str(user.get("sec_uid") or "")
+    if author_sec_uid and u_sec and u_sec == author_sec_uid:
+        return True
+    for lbl in raw.get("label_list") or []:
+        if isinstance(lbl, dict) and (lbl.get("text") == "作者" or lbl.get("type") == 1):
+            return True
+    if not author_sec_uid and author_name and str(user.get("nickname") or "") == author_name:
+        return True
+    return False
+
+
+def _normalize_comment_item(
+    raw: dict[str, Any],
+    aweme_id: str,
+    author_sec_uid: str = "",
+    author_name: str = "",
+    parent_cid: str = "",
+) -> dict[str, Any] | None:
+    if not isinstance(raw, dict):
+        return None
+    cid = str(raw.get("cid") or "").strip()
+    text = str(raw.get("text") or "").strip()
+    if not cid or not text or not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", cid):
+        return None
+    user = raw.get("user") or {}
+    reply_to_nickname = ""
+    if parent_cid:
+        reply_to_reply_id = str(raw.get("reply_to_reply_id") or "")
+        if reply_to_reply_id and reply_to_reply_id != "0":
+            reply_to_nickname = str(raw.get("reply_to_username") or "").strip()
+
+    return {
+        "cid": cid,
+        "aweme_id": aweme_id,
+        "parent_cid": parent_cid,
+        "reply_to_nickname": reply_to_nickname,
+        "user_nickname": str(user.get("nickname") or "抖音用户").strip(),
+        "user_sec_uid": str(user.get("sec_uid") or ""),
+        "is_author": _is_author_comment(raw, author_sec_uid, author_name),
+        "is_pinned": bool(raw.get("stick_position")),
+        "author_digged": bool(raw.get("is_author_digged")),
+        "text": text,
+        "digg_count": int(raw.get("digg_count") or 0),
+        "ip_label": str(raw.get("ip_label") or "").strip(),
+        "create_time": int(raw.get("create_time") or 0),
+        "reply_total": int(raw.get("reply_comment_total") or 0),
+    }
+
+
+async def _scrape_comments_on_page(
+    page: Any,
+    safe_id: str,
+    aweme_type: str = "video",
+    author_id: str = "",
+    author_name: str = "",
+    max_comments: int = 30,
+    include_replies: bool = True,
+) -> list[dict[str, Any]]:
+    """Intercept Douyin comment APIs for a single work using an existing Playwright page."""
+    kind = "note" if aweme_type == "note" else "video"
+    target_url = f"https://www.douyin.com/{kind}/{safe_id}"
+
+    top_map: dict[str, dict[str, Any]] = {}
+    reply_map: dict[str, dict[str, Any]] = {}
+    has_more = True
+    received_comment_api = False
+
+    async def _on_response(response: Response) -> None:
+        nonlocal has_more, received_comment_api
+        url = response.url
+        if "/aweme/v1/web/comment/list/reply/" in url:
+            try:
+                data = await response.json()
+                if isinstance(data, dict):
+                    for item in data.get("comments") or []:
+                        parent_cid = str(item.get("reply_id") or "").strip()
+                        if not parent_cid or parent_cid == "0":
+                            continue
+                        norm = _normalize_comment_item(
+                            item, safe_id, author_id, author_name, parent_cid=parent_cid
+                        )
+                        if norm and norm["cid"] not in reply_map:
+                            reply_map[norm["cid"]] = norm
+            except Exception:
+                pass
+        elif "/aweme/v1/web/comment/list/" in url:
+            try:
+                data = await response.json()
+                if isinstance(data, dict):
+                    received_comment_api = True
+                    has_more = bool(data.get("has_more", 0))
+                    for item in data.get("comments") or []:
+                        norm = _normalize_comment_item(
+                            item, safe_id, author_id, author_name, parent_cid=""
+                        )
+                        if norm and norm["cid"] not in top_map:
+                            top_map[norm["cid"]] = norm
+                        parent_cid = norm["cid"] if norm else str(item.get("cid") or "")
+                        for r_item in item.get("reply_comment") or []:
+                            if parent_cid:
+                                r_norm = _normalize_comment_item(
+                                    r_item,
+                                    safe_id,
+                                    author_id,
+                                    author_name,
+                                    parent_cid=parent_cid,
+                                )
+                                if r_norm and r_norm["cid"] not in reply_map:
+                                    reply_map[r_norm["cid"]] = r_norm
+            except Exception:
+                pass
+
+    page.on("response", _on_response)
+    try:
+        try:
+            await page.goto(target_url, wait_until="domcontentloaded", timeout=30000)
+        except Exception:
+            return []
+
+        # Wait briefly for initial comment API
+        for _ in range(12):
+            if received_comment_api:
+                break
+            await asyncio.sleep(0.45)
+
+        # On video/note layouts where comments are collapsed behind an icon, click to open
+        if not received_comment_api:
+            for sel in ('[data-e2e="feed-comment-icon"]', '[data-e2e="comment-tab"]'):
+                try:
+                    loc = page.locator(sel).first
+                    if await loc.is_visible(timeout=800):
+                        await loc.click()
+                        break
+                except Exception:
+                    continue
+            for _ in range(8):
+                if received_comment_api:
+                    break
+                await asyncio.sleep(0.45)
+
+        # Scroll comment container to load more top-level comments
+        stagnant = 0
+        prev_count = len(top_map)
+        for _ in range(5):
+            if len(top_map) >= max_comments or not has_more:
+                break
+            try:
+                await page.evaluate(
+                    """() => {
+                        const list = document.querySelector('[data-e2e="comment-list"]')
+                            || document.querySelector('.comment-mainContent');
+                        if (list) {
+                            let el = list;
+                            while (el && el !== document.body) {
+                                if (el.scrollHeight > el.clientHeight + 20) {
+                                    el.scrollTop = el.scrollHeight;
+                                    return;
+                                }
+                                el = el.parentElement;
+                            }
+                        }
+                        window.scrollBy(0, 750);
+                    }"""
+                )
+            except Exception:
+                pass
+            await asyncio.sleep(1.0)
+            if len(top_map) == prev_count:
+                stagnant += 1
+                if stagnant >= 2:
+                    break
+            else:
+                stagnant = 0
+                prev_count = len(top_map)
+
+        # Click visible "展开 X 条回复" buttons to pull second-level replies
+        if include_replies and top_map:
+            for _ in range(8):
+                try:
+                    clicked = await page.evaluate(
+                        """() => {
+                            const root = document.querySelector('[data-e2e="comment-list"]') || document.body;
+                            const re = /^展开\\d*条?回复$|^展开更多(回复)?$/;
+                            const els = Array.from(root.querySelectorAll('button, span, div'));
+                            for (const el of els) {
+                                if (el.dataset.dybookClicked) continue;
+                                if (el.children.length > 1) continue;
+                                const txt = (el.textContent || '').replace(/\\s+/g, '');
+                                if (re.test(txt)) {
+                                    el.dataset.dybookClicked = '1';
+                                    el.scrollIntoView({ block: 'center' });
+                                    el.click();
+                                    return true;
+                                }
+                            }
+                            return false;
+                        }"""
+                    )
+                    if not clicked:
+                        break
+                    await asyncio.sleep(0.65)
+                except Exception:
+                    break
+    finally:
+        page.remove_listener("response", _on_response)
+
+    kept_top = list(top_map.values())[:max_comments]
+    kept_cids = {c["cid"] for c in kept_top}
+    kept_replies = [r for r in reply_map.values() if r["parent_cid"] in kept_cids]
+
+    flat: list[dict[str, Any]] = []
+    for idx, c in enumerate(kept_top):
+        c["sort_order"] = idx
+        flat.append(c)
+    for idx, r in enumerate(kept_replies):
+        r["sort_order"] = idx
+        flat.append(r)
+    return flat
+
+
+async def scrape_work_comments(
+    aweme_id: str,
+    aweme_type: str = "video",
+    author_id: str = "",
+    author_name: str = "",
+    max_comments: int = 30,
+    include_replies: bool = True,
+) -> list[dict[str, Any]]:
+    """Scrape top-level hot comments and nested replies by intercepting Douyin web APIs."""
+    safe_id = sanitize_aweme_id(aweme_id)
+    BROWSER_PROFILE_DIR.mkdir(parents=True, exist_ok=True)
+    async with _profile_lock:
+        async with async_playwright() as p:
+            context = await p.chromium.launch_persistent_context(
+                user_data_dir=str(BROWSER_PROFILE_DIR),
+                headless=True,
+                user_agent=DEFAULT_UA,
+                viewport={"width": 1280, "height": 900},
+                args=["--disable-blink-features=AutomationControlled"],
+            )
+            page = context.pages[0] if context.pages else await context.new_page()
+            try:
+                return await _scrape_comments_on_page(
+                    page,
+                    safe_id,
+                    aweme_type=aweme_type,
+                    author_id=author_id,
+                    author_name=author_name,
+                    max_comments=max_comments,
+                    include_replies=include_replies,
+                )
+            finally:
+                await context.close()
+
+
+async def scrape_works_comments_batch(
+    works: list[dict[str, Any]],
+    max_comments: int = 30,
+    include_replies: bool = True,
+    delay_sec: float = 1.5,
+) -> tuple[dict[str, list[dict[str, Any]]], dict[str, str]]:
+    """Sequentially scrape comments for multiple works reusing one browser context."""
+    results: dict[str, list[dict[str, Any]]] = {}
+    errors: dict[str, str] = {}
+    if not works:
+        return results, errors
+
+    BROWSER_PROFILE_DIR.mkdir(parents=True, exist_ok=True)
+    async with _profile_lock:
+        async with async_playwright() as p:
+            context = await p.chromium.launch_persistent_context(
+                user_data_dir=str(BROWSER_PROFILE_DIR),
+                headless=True,
+                user_agent=DEFAULT_UA,
+                viewport={"width": 1280, "height": 900},
+                args=["--disable-blink-features=AutomationControlled"],
+            )
+            page = context.pages[0] if context.pages else await context.new_page()
+            try:
+                for idx, w in enumerate(works):
+                    if idx > 0 and delay_sec > 0:
+                        await asyncio.sleep(delay_sec)
+                    aid = str(w.get("aweme_id") or "")
+                    try:
+                        safe_id = sanitize_aweme_id(aid)
+                        results[aid] = await _scrape_comments_on_page(
+                            page,
+                            safe_id,
+                            aweme_type=w.get("aweme_type", "video"),
+                            author_id=w.get("author_id", ""),
+                            author_name=w.get("author_name", ""),
+                            max_comments=max_comments,
+                            include_replies=include_replies,
+                        )
+                    except Exception as exc:
+                        errors[aid] = str(exc)
+            finally:
+                await context.close()
+    return results, errors
