@@ -9,6 +9,7 @@ const STORAGE_KEYS = {
   commentFilter: "dybook_comment_filter",
   collectionView: "dybook_collection_view",
   collectionSort: "dybook_collection_sort",
+  settingsGuideSeen: "dybook_settings_guide_seen",
   lastRead: "dybook_last_read",
 };
 
@@ -20,7 +21,7 @@ const state = {
   currentChapterIdx: 0,
   fontSize: parseInt(localStorage.getItem(STORAGE_KEYS.fontSize) || "18", 10),
   theme: localStorage.getItem(STORAGE_KEYS.theme) || "paper",
-  indent: localStorage.getItem(STORAGE_KEYS.indent) === "true",
+  indent: localStorage.getItem(STORAGE_KEYS.indent) !== "false",
   fontFamily: localStorage.getItem(STORAGE_KEYS.fontFamily) || "serif",
   autoPlayBgm: localStorage.getItem(STORAGE_KEYS.autoPlayBgm) !== "false",
   bgmLoop: localStorage.getItem(STORAGE_KEYS.bgmLoop) !== "false",
@@ -31,6 +32,10 @@ const state = {
   collectionView: localStorage.getItem(STORAGE_KEYS.collectionView) === "list" ? "list" : "grid",
   collectionSort: localStorage.getItem(STORAGE_KEYS.collectionSort) === "desc" ? "desc" : "asc",
   expandedReplyIds: new Set(),
+  chapterCache: new Map(),
+  chapterInflight: new Map(),
+  chapterRenderSeq: 0,
+  pendingAudioUrl: "",
 };
 
 const RING_CIRCUMFERENCE = 125.66;
@@ -71,6 +76,51 @@ playerVolume.addEventListener("input", () => {
 });
 audioEl.addEventListener("play", syncAudioUI);
 audioEl.addEventListener("pause", syncAudioUI);
+
+const typoTrigger = document.getElementById("typoTrigger");
+const typoPopover = document.getElementById("typoPopover");
+const settingsGuide = document.getElementById("settingsGuide");
+
+if (typoTrigger) {
+  typoTrigger.addEventListener("click", () => hideSettingsGuide(true));
+}
+
+function maybeShowSettingsGuide() {
+  if (!settingsGuide || !document.body.classList.contains("is-reading")) return;
+  if (localStorage.getItem(STORAGE_KEYS.settingsGuideSeen) === "1") return;
+  settingsGuide.classList.remove("hidden");
+  document.body.classList.add("has-guide");
+  if (typoTrigger) typoTrigger.classList.add("guide-highlight");
+}
+
+function hideSettingsGuide(markSeen = false) {
+  if (settingsGuide) settingsGuide.classList.add("hidden");
+  document.body.classList.remove("has-guide");
+  if (typoTrigger) typoTrigger.classList.remove("guide-highlight");
+  if (markSeen) {
+    try {
+      localStorage.setItem(STORAGE_KEYS.settingsGuideSeen, "1");
+    } catch (_) {}
+  }
+}
+
+function dismissSettingsGuide() {
+  hideSettingsGuide(true);
+}
+
+function openSettingsFromGuide() {
+  hideSettingsGuide(true);
+  if (!typoPopover) return;
+  if (supportsPopover) {
+    try {
+      typoPopover.showPopover();
+    } catch (_) {
+      typoPopover.classList.add("popover-open");
+    }
+  } else {
+    typoPopover.classList.add("popover-open");
+  }
+}
 
 /* Popover fallback for browsers lacking native Popover API */
 const supportsPopover = Object.hasOwn(HTMLElement.prototype, "popover");
@@ -218,7 +268,8 @@ function syncAudioUI() {
   miniPlayer.classList.toggle("is-playing", playing);
 
   const ch = getCurrentChapter();
-  if (ch && ch.music_path && !playing) {
+  const hasMusic = Boolean(ch && (ch.music_path || ch.has_music));
+  if (hasMusic && !playing) {
     readerBgmName.textContent = ch.music_title || "原声音乐";
     readerBgmPill.classList.remove("hidden");
   } else {
@@ -293,8 +344,11 @@ function toggleAutoPlayBgm() {
   applyTypography();
   if (document.body.classList.contains("is-reading")) {
     const ch = getCurrentChapter();
-    if (ch && ch.music_path && audioEl.src) {
+    if (ch && ch.music_path) {
       if (state.autoPlayBgm && audioEl.paused) {
+        if (!audioEl.src && state.pendingAudioUrl) {
+          audioEl.src = state.pendingAudioUrl;
+        }
         audioEl.play().catch(() => {});
       } else if (!state.autoPlayBgm && !audioEl.paused) {
         audioEl.pause();
@@ -305,6 +359,9 @@ function toggleAutoPlayBgm() {
 }
 
 function togglePlayPause() {
+  if (!audioEl.src && state.pendingAudioUrl) {
+    audioEl.src = state.pendingAudioUrl;
+  }
   if (!audioEl.src) return;
   if (audioEl.paused) audioEl.play().catch(() => {});
   else audioEl.pause();
@@ -312,27 +369,33 @@ function togglePlayPause() {
 
 function playChapterMusic(chapter) {
   if (!chapter || !chapter.music_path) {
+    state.pendingAudioUrl = "";
     audioEl.pause();
     audioEl.removeAttribute("src");
     miniPlayer.classList.add("hidden");
     readerBgmPill.classList.add("hidden");
     return;
   }
+  state.pendingAudioUrl = chapter.music_path;
   miniPlayer.classList.remove("hidden");
   const title = chapter.music_title || "原声音乐";
   playerTitle.textContent = title;
   playerTitle.title = title;
   const targetUrl = new URL(chapter.music_path, window.location.origin).href;
-  if (audioEl.src !== targetUrl) audioEl.src = chapter.music_path;
   if (state.autoPlayBgm) {
+    if (audioEl.src !== targetUrl) audioEl.src = chapter.music_path;
     audioEl.play().catch(() => {});
   } else {
     audioEl.pause();
+    if (audioEl.src && audioEl.src !== targetUrl) {
+      audioEl.removeAttribute("src");
+    }
   }
   syncAudioUI();
 }
 
 function stopMusic() {
+  state.pendingAudioUrl = "";
   audioEl.pause();
   audioEl.currentTime = 0;
   miniPlayer.classList.add("hidden");
@@ -395,6 +458,9 @@ function switchChromeMode(mode) {
     document.getElementById("tocToggleBtn").classList.add("hidden");
     document.getElementById("collectionOverviewBtn").classList.add("hidden");
   }
+  if (!reading) {
+    hideSettingsGuide(false);
+  }
   topbar.classList.remove("is-hidden");
   closeAllPopovers();
 }
@@ -452,9 +518,12 @@ function formatWordCount(n) {
   return `${n.toLocaleString("zh-CN")} 字`;
 }
 
-function buildCoverInner(article) {
+function buildCoverInner(article, eager = false) {
   if (article.cover_path) {
-    return `<img src="${escapeHtml(article.cover_path)}" alt="${escapeHtml(article.title)}" loading="lazy" />`;
+    const attrs = eager
+      ? 'fetchpriority="high" decoding="async"'
+      : 'loading="lazy" decoding="async"';
+    return `<img src="${escapeHtml(article.cover_path)}" alt="${escapeHtml(article.title)}" ${attrs} />`;
   }
   return `
     <div class="book-cover-fallback">
@@ -516,7 +585,7 @@ function renderHero(article) {
   const words = formatWordCount(article.word_count);
   hero.innerHTML = `
     <div class="hero-book" role="button" tabindex="0" onclick="openArticle(${article.id}, 0, false, 'push', true)" onkeydown="onCardKey(event, ${article.id})">
-      <div class="book-cover-3d">${buildCoverInner(article)}</div>
+      <div class="book-cover-3d">${buildCoverInner(article, true)}</div>
       <div class="hero-body">
         <div class="hero-eyebrow">
           <span class="eyebrow-tag">${eyebrowTag}</span>
@@ -654,6 +723,96 @@ function restoreScrollPosition(targetRatio) {
   }
 }
 
+async function loadChapterDetail(articleId, chapterIdx) {
+  const key = `${articleId}:${chapterIdx}`;
+  if (state.chapterCache.has(key)) {
+    return state.chapterCache.get(key);
+  }
+  if (state.chapterInflight.has(key)) {
+    return state.chapterInflight.get(key);
+  }
+  const promise = api(`/api/articles/${articleId}/chapters/${chapterIdx}`)
+    .then((data) => {
+      const chap = data.chapter;
+      state.chapterCache.set(key, chap);
+      if (
+        state.currentArticle &&
+        state.currentArticle.id === articleId &&
+        Array.isArray(state.currentArticle.chapters) &&
+        state.currentArticle.chapters[chapterIdx]
+      ) {
+        state.currentArticle.chapters[chapterIdx] = {
+          ...state.currentArticle.chapters[chapterIdx],
+          ...chap,
+          loaded: true,
+        };
+      }
+      return chap;
+    })
+    .finally(() => {
+      state.chapterInflight.delete(key);
+    });
+  state.chapterInflight.set(key, promise);
+  return promise;
+}
+
+function prefetchChapter(articleId, chapterIdx) {
+  const total = state.currentArticle?.id === articleId
+    ? (state.currentArticle.chapters || []).length
+    : 0;
+  if (chapterIdx < 0 || (total && chapterIdx >= total)) return;
+  const key = `${articleId}:${chapterIdx}`;
+  if (state.chapterCache.has(key) || state.chapterInflight.has(key)) return;
+  loadChapterDetail(articleId, chapterIdx).catch(() => {});
+}
+
+async function renderChapterAsync(targetRatio = 0) {
+  const art = state.currentArticle;
+  if (!art) return;
+  const chapters = art.chapters || [];
+  const idx = state.currentChapterIdx;
+  const seq = ++state.chapterRenderSeq;
+  const current = chapters[idx];
+  const key = `${art.id}:${idx}`;
+
+  if (current && !current.loaded && state.chapterCache.has(key)) {
+    chapters[idx] = { ...current, ...state.chapterCache.get(key), loaded: true };
+  }
+
+  if (chapters[idx]?.loaded) {
+    renderReader(targetRatio);
+    if (targetRatio > 0) restoreScrollPosition(targetRatio);
+    prefetchChapter(art.id, idx + 1);
+    return;
+  }
+
+  // Render header/nav/sidebar immediately while fetching chapter body
+  renderReaderShell(chapters[idx]);
+  document.getElementById("readerProse").innerHTML = `<p style="color: var(--muted);">正在加载本章内容…</p>`;
+  document.getElementById("readerComments").classList.add("hidden");
+  document.getElementById("readerCover").classList.add("hidden");
+
+  try {
+    const loaded = await loadChapterDetail(art.id, idx);
+    if (seq !== state.chapterRenderSeq) return;
+    if (!state.currentArticle || state.currentArticle.id !== art.id) return;
+    if (state.currentArticle.chapters[idx]) {
+      state.currentArticle.chapters[idx] = {
+        ...state.currentArticle.chapters[idx],
+        ...loaded,
+        loaded: true,
+      };
+    }
+    renderReader(targetRatio);
+    if (targetRatio > 0) restoreScrollPosition(targetRatio);
+    prefetchChapter(art.id, idx + 1);
+  } catch (err) {
+    if (seq !== state.chapterRenderSeq) return;
+    document.getElementById("readerProse").innerHTML =
+      `<p style="color: var(--muted);">加载章节失败：${escapeHtml(err.message || "网络异常")}</p>`;
+  }
+}
+
 async function openArticle(
   articleId,
   chapterIdx = 0,
@@ -662,8 +821,10 @@ async function openArticle(
   preferOverview = false
 ) {
   const prevLast = restoreScroll ? loadLastRead() : null;
-  const data = await api(`/api/articles/${articleId}`);
-  state.currentArticle = data.article;
+  if (!state.currentArticle || state.currentArticle.id !== articleId) {
+    const data = await api(`/api/articles/${articleId}?summary=1`);
+    state.currentArticle = data.article;
+  }
   const chapters = state.currentArticle.chapters || [];
   if (preferOverview && chapters.length > 1) {
     stopMusic();
@@ -677,16 +838,16 @@ async function openArticle(
       history.replaceState({ articleId, view: "collection" }, "", query);
     }
     window.scrollTo({ top: 0, behavior: "auto" });
+    const last = loadLastRead();
+    const resumeIdx =
+      last && last.articleId === articleId && last.chapterIdx >= 0 && last.chapterIdx < chapters.length
+        ? last.chapterIdx
+        : 0;
+    setTimeout(() => prefetchChapter(articleId, resumeIdx), 250);
     return;
   }
 
   state.currentChapterIdx = Math.max(0, Math.min(chapterIdx, Math.max(0, chapters.length - 1)));
-  if (
-    state.currentArticle.paragraph_indent !== undefined &&
-    localStorage.getItem(STORAGE_KEYS.indent) === null
-  ) {
-    state.indent = Boolean(state.currentArticle.paragraph_indent);
-  }
   state.tocOpen = chapters.length > 1 && window.innerWidth > 900;
   const targetRatio =
     restoreScroll &&
@@ -699,7 +860,6 @@ async function openArticle(
 
   switchChromeMode("reader");
   applyTypography();
-  renderReader(targetRatio);
 
   const query =
     chapters.length > 1 || state.currentChapterIdx > 0
@@ -711,12 +871,11 @@ async function openArticle(
     history.replaceState({ articleId, chapterIdx: state.currentChapterIdx }, "", query);
   }
 
-  if (targetRatio > 0) {
-    restoreScrollPosition(targetRatio);
-  } else {
+  if (targetRatio <= 0) {
     resetReadingProgress();
     window.scrollTo({ top: 0, behavior: "auto" });
   }
+  await renderChapterAsync(targetRatio);
 }
 
 function openCollectionOverview() {
@@ -747,17 +906,16 @@ function openCollectionChapter(idx, restoreScroll = false) {
 
   switchChromeMode("reader");
   applyTypography();
-  renderReader(targetRatio);
   history.pushState(
     { articleId: state.currentArticle.id, chapterIdx: state.currentChapterIdx },
     "",
     `/?article=${state.currentArticle.id}&chapter=${state.currentChapterIdx}`
   );
-  if (targetRatio > 0) restoreScrollPosition(targetRatio);
-  else {
+  if (targetRatio <= 0) {
     resetReadingProgress();
     window.scrollTo({ top: 0, behavior: "auto" });
   }
+  renderChapterAsync(targetRatio);
 }
 
 function setCollectionView(view) {
@@ -772,8 +930,14 @@ function toggleCollectionSort() {
   renderCollectionChapters();
 }
 
+function getChapterWordCount(ch) {
+  if (Number.isFinite(ch?.word_count)) return ch.word_count;
+  return String(ch?.display_content || "").replace(/\s+/g, "").length;
+}
+
 function chapterExcerpt(ch, maxLen = 72) {
-  const flat = String(ch.display_content || ch.raw_desc || "").replace(/\s+/g, " ").trim();
+  if (ch?.excerpt && !ch?.display_content) return ch.excerpt;
+  const flat = String(ch?.display_content || ch?.excerpt || ch?.raw_desc || "").replace(/\s+/g, " ").trim();
   if (!flat) return "";
   return flat.length > maxLen ? `${flat.slice(0, maxLen).replace(/[，。；：、\s]+$/, "")}…` : flat;
 }
@@ -784,7 +948,9 @@ function renderCollection() {
   const chapters = art.chapters || [];
   document.getElementById("readerNavTitle").textContent = art.title;
 
-  const totalWords = chapters.reduce((sum, ch) => sum + String(ch.display_content || "").replace(/\s+/g, "").length, 0);
+  const totalWords = Number.isFinite(art.total_words)
+    ? art.total_words
+    : chapters.reduce((sum, ch) => sum + getChapterWordCount(ch), 0);
   const totalMins = Math.max(1, Math.round(totalWords / 350));
   const last = loadLastRead();
   const hasResume = last && last.articleId === art.id && last.chapterIdx >= 0 && last.chapterIdx < chapters.length;
@@ -792,7 +958,7 @@ function renderCollection() {
   const ctaText = hasResume ? `继续第 ${resumeIdx + 1} 章` : "开始阅读";
 
   document.getElementById("collectionHero").innerHTML = `
-    <div class="book-cover-3d">${buildCoverInner(art)}</div>
+    <div class="book-cover-3d">${buildCoverInner(art, true)}</div>
     <div class="collection-hero-body">
       <div class="hero-eyebrow">
         <span class="eyebrow-tag">合集 · 共 ${chapters.length} 章</span>
@@ -840,6 +1006,7 @@ function renderCollectionChapters() {
     items = items.filter(
       ({ ch }) =>
         (ch.display_title || ch.title || "").toLowerCase().includes(q) ||
+        (ch.excerpt || "").toLowerCase().includes(q) ||
         (ch.display_content || "").toLowerCase().includes(q)
     );
   }
@@ -863,10 +1030,10 @@ function renderCollectionChapters() {
       .map(({ ch, idx }) => {
         const num = String(idx + 1).padStart(String(chapters.length).length < 3 ? 2 : 3, "0");
         const title = ch.display_title || ch.title || `第 ${idx + 1} 章`;
-        const words = String(ch.display_content || "").replace(/\s+/g, "").length;
+        const words = getChapterWordCount(ch);
         const mins = Math.max(1, Math.round(words / 350));
         const icons = [
-          ch.music_path ? `<svg class="ic ic-sm" aria-hidden="true"><use href="#ic-music" /></svg>` : "",
+          ch.has_music || ch.music_path ? `<svg class="ic ic-sm" aria-hidden="true"><use href="#ic-music" /></svg>` : "",
           ch.comment_count ? `<span>${ch.comment_count}</span>` : "",
         ].join("");
         return `
@@ -883,10 +1050,10 @@ function renderCollectionChapters() {
       .map(({ ch, idx }) => {
         const num = idx + 1;
         const title = ch.display_title || ch.title || `第 ${num} 章`;
-        const words = String(ch.display_content || "").replace(/\s+/g, "").length;
+        const words = getChapterWordCount(ch);
         const mins = Math.max(1, Math.round(words / 350));
-        const exc = chapterExcerpt(ch, 68);
-        const musicIcon = ch.music_path
+        const exc = ch.excerpt || chapterExcerpt(ch, 68);
+        const musicIcon = ch.has_music || ch.music_path
           ? `<span class="meta-item"><svg class="ic ic-sm" aria-hidden="true"><use href="#ic-music" /></svg></span>`
           : "";
         const cmtIcon = ch.comment_count
@@ -951,11 +1118,10 @@ function syncTocVisibility() {
   sidebar.classList.toggle("hidden", !hasChapters || !state.tocOpen);
 }
 
-function renderReader(initialScrollRatio = 0) {
+function renderReaderShell(ch) {
   const art = state.currentArticle;
   if (!art) return;
   const chapters = art.chapters || [];
-  const ch = chapters[state.currentChapterIdx] || chapters[0];
 
   document.getElementById("readerTitle").textContent = art.title;
   document.getElementById("readerNavTitle").textContent = art.title;
@@ -981,7 +1147,7 @@ function renderReader(initialScrollRatio = 0) {
     endMark.textContent = `${state.currentChapterIdx + 1} / ${chapters.length}`;
 
     renderChapterSidebar();
-    document.getElementById("chapterTitle").textContent = `${state.currentChapterIdx + 1}. ${ch.display_title || ch.title}`;
+    document.getElementById("chapterTitle").textContent = `${state.currentChapterIdx + 1}. ${(ch && (ch.display_title || ch.title)) || ""}`;
     document.getElementById("chapCounterTop").textContent = `${state.currentChapterIdx + 1} / ${chapters.length}`;
 
     const atFirst = state.currentChapterIdx === 0;
@@ -996,7 +1162,14 @@ function renderReader(initialScrollRatio = 0) {
     nextBot.classList.add("hidden");
     endMark.textContent = "· 完 ·";
   }
+}
 
+function renderReader(initialScrollRatio = 0) {
+  const art = state.currentArticle;
+  if (!art) return;
+  const chapters = art.chapters || [];
+  const ch = chapters[state.currentChapterIdx] || chapters[0];
+  renderReaderShell(ch);
   if (!ch) return;
 
   saveLastRead(art, state.currentChapterIdx, initialScrollRatio);
@@ -1033,6 +1206,7 @@ function renderReader(initialScrollRatio = 0) {
 
   state.expandedReplyIds.clear();
   renderComments(ch);
+  maybeShowSettingsGuide();
 }
 
 function formatCommentCount(n) {
@@ -1170,11 +1344,11 @@ function renderComments(chapter) {
 function selectChapter(idx) {
   state.currentChapterIdx = idx;
   if (window.innerWidth <= 900) state.tocOpen = false;
-  renderReader(0);
   const query = idx > 0 ? `/?article=${state.currentArticle.id}&chapter=${idx}` : `/?article=${state.currentArticle.id}`;
   history.replaceState({ articleId: state.currentArticle.id, chapterIdx: idx }, "", query);
   resetReadingProgress();
   window.scrollTo({ top: 0, behavior: reducedMotionQuery.matches ? "auto" : "smooth" });
+  renderChapterAsync(0);
 }
 
 function goChapter(delta) {

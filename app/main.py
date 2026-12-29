@@ -1,11 +1,16 @@
 """FastAPI application entrypoint with separated public reader and protected admin routes."""
 
+import hashlib
 import json
+import mimetypes
 import re
 from typing import Any
 from urllib.parse import quote
 
+mimetypes.add_type("audio/mp4", ".m4a")
+
 from fastapi import Depends, FastAPI, File, HTTPException, Query, Request, Response, UploadFile
+from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import FileResponse, PlainTextResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
@@ -13,7 +18,33 @@ from pydantic import BaseModel, Field
 from app import db, parser, scraper, security
 from app.config import COOKIE_SECURE, MEDIA_DIR, STATIC_DIR
 
+
+class SelectiveGZipMiddleware:
+    """Apply GZip to text/JSON responses while skipping /media/ and Range requests."""
+
+    def __init__(self, app: Any, minimum_size: int = 500, compresslevel: int = 6) -> None:
+        self.app = app
+        self.gzip_app = GZipMiddleware(
+            app, minimum_size=minimum_size, compresslevel=compresslevel
+        )
+
+    async def __call__(self, scope: dict[str, Any], receive: Any, send: Any) -> None:
+        if scope.get("type") == "http":
+            path = scope.get("path", "")
+            headers = {k.lower(): v for k, v in (scope.get("headers") or [])}
+            if path.startswith("/media/") or b"range" in headers:
+                await self.app(scope, receive, send)
+                return
+            await self.gzip_app(scope, receive, send)
+            return
+        await self.app(scope, receive, send)
+
+
 app = FastAPI(title="抖音简介书", version="2.0.0", docs_url=None, redoc_url=None)
+app.add_middleware(SelectiveGZipMiddleware, minimum_size=500, compresslevel=6)
+
+_static_version_cache: dict[str, tuple[int, int, str]] = {}
+_index_html_cache: dict[str, Any] = {"sig": None, "body": b"", "etag": "", "css_url": "", "js_url": ""}
 
 
 @app.on_event("startup")
@@ -35,6 +66,22 @@ async def add_security_headers(request: Request, call_next: Any) -> Response:
         "style-src 'self' 'unsafe-inline'; "
         "script-src 'self' 'unsafe-inline';"
     )
+    if "cache-control" not in response.headers:
+        path = request.url.path
+        if request.method not in ("GET", "HEAD") or path == "/admin" or path.startswith(
+            ("/api/admin", "/api/auth", "/api/works", "/api/scrape", "/api/comments")
+        ):
+            response.headers["Cache-Control"] = "no-store"
+        elif response.status_code < 400:
+            if path.startswith("/media/"):
+                response.headers["Cache-Control"] = "public, max-age=31536000, immutable"
+            elif path.startswith("/static/"):
+                if request.query_params.get("v"):
+                    response.headers["Cache-Control"] = "public, max-age=31536000, immutable"
+                else:
+                    response.headers["Cache-Control"] = (
+                        "public, max-age=3600, stale-while-revalidate=86400"
+                    )
     return response
 
 
@@ -128,6 +175,164 @@ class ArticleChaptersSortRequest(BaseModel):
     mode: str = Field(..., pattern="^(time_asc|time_desc)$")
 
 
+def _is_authenticated_request(request: Request) -> bool:
+    return bool(
+        request.cookies.get(security.SESSION_COOKIE_NAME)
+        or request.headers.get("authorization")
+    )
+
+
+def _json_cached_response(
+    request: Request,
+    payload: dict[str, Any],
+    max_age: int = 60,
+    s_maxage: int = 300,
+) -> Response:
+    body = json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+    etag = f'"{hashlib.sha256(body).hexdigest()[:16]}"'
+    cache_control = (
+        "private, no-store"
+        if _is_authenticated_request(request)
+        else f"public, max-age={max_age}, s-maxage={s_maxage}, stale-while-revalidate=86400"
+    )
+    headers = {
+        "ETag": etag,
+        "Cache-Control": cache_control,
+        "Vary": "Accept-Encoding, Cookie",
+    }
+    if request.headers.get("if-none-match") == etag:
+        return Response(status_code=304, headers=headers)
+    return Response(content=body, media_type="application/json; charset=utf-8", headers=headers)
+
+
+def _static_asset_version(filename: str) -> str:
+    path = STATIC_DIR / filename
+    stat = path.stat()
+    cached = _static_version_cache.get(filename)
+    if cached and cached[0] == stat.st_mtime_ns and cached[1] == stat.st_size:
+        return cached[2]
+    digest = hashlib.sha256(path.read_bytes()).hexdigest()[:8]
+    _static_version_cache[filename] = (stat.st_mtime_ns, stat.st_size, digest)
+    return digest
+
+
+def _render_frontstage_html() -> tuple[bytes, str, str, str]:
+    index_path = STATIC_DIR / "index.html"
+    idx_stat = index_path.stat()
+    css_v = _static_asset_version("reader.css")
+    js_v = _static_asset_version("reader.js")
+    sig = (idx_stat.st_mtime_ns, idx_stat.st_size, css_v, js_v)
+    if _index_html_cache["sig"] == sig:
+        return (
+            _index_html_cache["body"],
+            _index_html_cache["etag"],
+            _index_html_cache["css_url"],
+            _index_html_cache["js_url"],
+        )
+
+    css_url = f"/static/reader.css?v={css_v}"
+    js_url = f"/static/reader.js?v={js_v}"
+    html = index_path.read_text(encoding="utf-8")
+    html = html.replace('href="/static/reader.css"', f'href="{css_url}"')
+    html = html.replace('src="/static/reader.js"', f'src="{js_url}"')
+    body = html.encode("utf-8")
+    etag = f'"{hashlib.sha256(body).hexdigest()[:16]}"'
+    _index_html_cache.update(
+        {"sig": sig, "body": body, "etag": etag, "css_url": css_url, "js_url": js_url}
+    )
+    return body, etag, css_url, js_url
+
+
+def _format_public_chapter(
+    ch: dict[str, Any],
+    clean_tags: bool,
+    auto_paragraph: bool,
+    comments: list[dict[str, Any]],
+    comment_count: int,
+) -> dict[str, Any]:
+    display_title = parser.format_chapter_title(ch)
+    display_content = parser.format_chapter_text(
+        ch, clean_tags=clean_tags, auto_paragraph=auto_paragraph
+    )
+    word_count = len(re.sub(r"\s+", "", display_content))
+    music_path = ch.get("music_path") or ""
+    return {
+        "chapter_id": ch.get("chapter_id"),
+        "chapter_order": ch.get("chapter_order", 0),
+        "aweme_id": ch.get("aweme_id", ""),
+        "title": ch.get("title", ""),
+        "display_title": display_title,
+        "display_content": display_content,
+        "word_count": word_count,
+        "source_url": ch.get("source_url", ""),
+        "cover_path": ch.get("cover_path", ""),
+        "images": ch.get("images") or [],
+        "music_title": ch.get("music_title", ""),
+        "music_path": music_path,
+        "has_music": bool(music_path),
+        "comment_count": comment_count,
+        "comments": comments,
+        "create_time": ch.get("create_time", 0),
+        "loaded": True,
+    }
+
+
+def _build_article_summary(article: dict[str, Any]) -> dict[str, Any]:
+    clean_tags = bool(article.get("clean_tags", True))
+    auto_paragraph = bool(article.get("auto_paragraph", True))
+    raw_chapters = article.get("chapters") or []
+    comment_counts = db.get_article_chapter_counts([ch["aweme_id"] for ch in raw_chapters])
+
+    summary_chapters: list[dict[str, Any]] = []
+    total_words = 0
+    for ch in raw_chapters:
+        display_title = parser.format_chapter_title(ch)
+        formatted_text = parser.format_chapter_text(
+            ch, clean_tags=clean_tags, auto_paragraph=auto_paragraph
+        )
+        word_count = len(re.sub(r"\s+", "", formatted_text))
+        total_words += word_count
+        flat = re.sub(r"\s+", " ", formatted_text).strip()
+        excerpt = (
+            flat[:72].rstrip("，。；：、,. ") + "…" if len(flat) > 72 else flat
+        )
+        music_path = ch.get("music_path") or ""
+        summary_chapters.append(
+            {
+                "chapter_id": ch.get("chapter_id"),
+                "chapter_order": ch.get("chapter_order", 0),
+                "aweme_id": ch.get("aweme_id", ""),
+                "title": ch.get("title", ""),
+                "display_title": display_title,
+                "excerpt": excerpt,
+                "word_count": word_count,
+                "has_music": bool(music_path),
+                "music_title": ch.get("music_title", ""),
+                "comment_count": comment_counts.get(ch["aweme_id"], 0),
+                "create_time": ch.get("create_time", 0),
+                "loaded": False,
+            }
+        )
+
+    return {
+        "id": article["id"],
+        "title": article.get("title", ""),
+        "subtitle": article.get("subtitle", ""),
+        "author_name": article.get("author_name", ""),
+        "cover_path": article.get("cover_path", ""),
+        "clean_tags": clean_tags,
+        "include_images": bool(article.get("include_images", False)),
+        "auto_paragraph": auto_paragraph,
+        "paragraph_indent": bool(article.get("paragraph_indent", False)),
+        "is_collection": bool(article.get("is_collection", False)),
+        "created_at": article.get("created_at", ""),
+        "updated_at": article.get("updated_at", ""),
+        "chapter_count": len(summary_chapters),
+        "total_words": total_words,
+        "chapters": summary_chapters,
+    }
+
+
 def _hydrate_article(article: dict[str, Any]) -> dict[str, Any]:
     clean_tags = bool(article.get("clean_tags", True))
     auto_paragraph = bool(article.get("auto_paragraph", True))
@@ -146,12 +351,21 @@ def _hydrate_article(article: dict[str, Any]) -> dict[str, Any]:
 # ---------- Public Frontstage Routes ----------
 
 @app.get("/")
-def frontstage_index() -> FileResponse:
-    return FileResponse(STATIC_DIR / "index.html")
+def frontstage_index(request: Request) -> Response:
+    body, etag, css_url, js_url = _render_frontstage_html()
+    headers = {
+        "ETag": etag,
+        "Cache-Control": "public, max-age=60, s-maxage=300, stale-while-revalidate=86400",
+        "Vary": "Accept-Encoding",
+        "Link": f"<{css_url}>; rel=preload; as=style, <{js_url}>; rel=preload; as=script",
+    }
+    if request.headers.get("if-none-match") == etag:
+        return Response(status_code=304, headers=headers)
+    return Response(content=body, media_type="text/html; charset=utf-8", headers=headers)
 
 
 @app.get("/api/articles")
-def api_list_articles() -> dict[str, Any]:
+def api_list_articles(request: Request) -> Response:
     articles = db.list_articles()
     chapters_by_article = db.list_article_chapter_previews()
 
@@ -205,15 +419,46 @@ def api_list_articles() -> dict[str, Any]:
         a["music_title"] = music_title
         a["has_music"] = has_music
 
-    return {"articles": articles}
+    return _json_cached_response(request, {"articles": articles})
 
 
 @app.get("/api/articles/{article_id}")
-def api_get_article(article_id: int) -> dict[str, Any]:
+def api_get_article(
+    article_id: int,
+    request: Request,
+    summary: bool = Query(default=False),
+) -> Response:
     article = db.get_article(article_id)
     if not article:
         raise HTTPException(status_code=404, detail="文章不存在")
-    return {"article": _hydrate_article(article)}
+    if summary:
+        return _json_cached_response(request, {"article": _build_article_summary(article)})
+    return _json_cached_response(request, {"article": _hydrate_article(article)})
+
+
+@app.get("/api/articles/{article_id}/chapters/{chapter_index}")
+def api_get_article_chapter(
+    article_id: int,
+    chapter_index: int,
+    request: Request,
+) -> Response:
+    found = db.get_article_chapter(article_id, chapter_index)
+    if not found:
+        raise HTTPException(status_code=404, detail="章节不存在")
+    article, ch, total_chapters = found
+    clean_tags = bool(article.get("clean_tags", True))
+    auto_paragraph = bool(article.get("auto_paragraph", True))
+    comments_map = db.list_comments_for_works([ch["aweme_id"]])
+    c_tree, c_cnt = comments_map.get(ch["aweme_id"], ([], 0))
+    return _json_cached_response(
+        request,
+        {
+            "article_id": article_id,
+            "chapter_index": chapter_index,
+            "total_chapters": total_chapters,
+            "chapter": _format_public_chapter(ch, clean_tags, auto_paragraph, c_tree, c_cnt),
+        },
+    )
 
 
 @app.get("/api/articles/{article_id}/export")

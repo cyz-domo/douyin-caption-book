@@ -417,6 +417,79 @@ def get_article(article_id: int) -> dict[str, Any] | None:
         return article
 
 
+def get_article_chapter_counts(aweme_ids: list[str]) -> dict[str, int]:
+    """Fetch total comment counts grouped by aweme_id without loading comment rows."""
+    unique_ids = list(dict.fromkeys(aid for aid in aweme_ids if aid))
+    if not unique_ids:
+        return {}
+    counts: dict[str, int] = {}
+    with get_conn() as conn:
+        for i in range(0, len(unique_ids), 400):
+            chunk = unique_ids[i : i + 400]
+            placeholders = ",".join("?" for _ in chunk)
+            rows = conn.execute(
+                f"""
+                SELECT aweme_id, COUNT(*) AS cnt
+                FROM work_comments
+                WHERE aweme_id IN ({placeholders})
+                GROUP BY aweme_id
+                """,
+                chunk,
+            ).fetchall()
+            for r in rows:
+                counts[r["aweme_id"]] = int(r["cnt"])
+    return counts
+
+
+def get_article_chapter(
+    article_id: int, chapter_index: int
+) -> tuple[dict[str, Any], dict[str, Any], int] | None:
+    """Fetch article metadata, a single ordered chapter row by 0-based index, and total count."""
+    if chapter_index < 0:
+        return None
+    with get_conn() as conn:
+        row = conn.execute("SELECT * FROM articles WHERE id = ?", (article_id,)).fetchone()
+        if not row:
+            return None
+        total_row = conn.execute(
+            "SELECT COUNT(*) AS cnt FROM article_chapters WHERE article_id = ?",
+            (article_id,),
+        ).fetchone()
+        total = int(total_row["cnt"]) if total_row else 0
+        if chapter_index >= total:
+            return None
+
+        chap_row = conn.execute(
+            """
+            SELECT
+                c.id AS chapter_id,
+                c.chapter_order,
+                c.custom_title,
+                c.custom_content,
+                w.*
+            FROM article_chapters c
+            JOIN works w ON c.aweme_id = w.aweme_id
+            WHERE c.article_id = ?
+            ORDER BY c.chapter_order ASC, c.id ASC
+            LIMIT 1 OFFSET ?
+            """,
+            (article_id, chapter_index),
+        ).fetchone()
+        if not chap_row:
+            return None
+
+    article = dict(row)
+    article["clean_tags"] = bool(article["clean_tags"])
+    article["include_images"] = bool(article["include_images"])
+    article["auto_paragraph"] = bool(article.get("auto_paragraph", 1))
+    article["paragraph_indent"] = bool(article.get("paragraph_indent", 0))
+    article["is_collection"] = bool(article["is_collection"])
+
+    chapter = dict(chap_row)
+    chapter["images"] = json.loads(chapter.pop("images_json", "[]") or "[]")
+    return article, chapter, total
+
+
 def update_article(article_id: int, payload: dict[str, Any]) -> dict[str, Any] | None:
     """Update article metadata, settings, or chapter order/overrides."""
     existing = get_article(article_id)

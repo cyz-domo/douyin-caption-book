@@ -6,6 +6,7 @@
   <meta name="color-scheme" content="light dark" />
   <title>抖音简介书</title>
   <link rel="stylesheet" href="/static/reader.css" />
+  <link rel="preload" href="/api/articles" as="fetch" crossorigin />
 </head>
 <body class="theme-paper">
   <!-- Inline SVG Icon Sprite -->
@@ -170,7 +171,7 @@
             <svg class="ic" aria-hidden="true"><use href="#ic-repeat" /></svg>
           </button>
           <input id="playerVolume" class="player-volume" type="range" min="0" max="1" step="0.05" value="0.8" title="音量" aria-label="音量" />
-          <audio id="bgmAudio" preload="auto"></audio>
+          <audio id="bgmAudio" preload="metadata"></audio>
         </div>
 
         <!-- Library mode right -->
@@ -235,7 +236,7 @@
     </div>
     <div class="popover-row">
       <span class="popover-label">首行缩进</span>
-      <button id="indentToggleBtn" class="switch-btn" type="button" role="switch" aria-checked="false" onclick="toggleIndent()" title="首行缩进" aria-label="首行缩进"></button>
+      <button id="indentToggleBtn" class="switch-btn" type="button" role="switch" aria-checked="true" onclick="toggleIndent()" title="首行缩进" aria-label="首行缩进"></button>
     </div>
     <div class="popover-row">
       <span class="popover-label">自动播放声音</span>
@@ -254,6 +255,17 @@
       <span>独立 HTML</span>
     </button>
   </div>
+
+  <!-- First-visit Reading Settings Guide -->
+  <aside id="settingsGuide" class="settings-guide hidden" role="region" aria-label="阅读设置指南">
+    <div class="guide-arrow" aria-hidden="true"></div>
+    <div class="guide-title">阅读设置在这里</div>
+    <p class="guide-desc">默认已开启首行缩进与背景音乐，可随时点击右上角 <strong>Aa</strong> 调整纸色、字号、字体与声音，设置将自动保存至本地。</p>
+    <div class="guide-actions">
+      <button class="guide-btn-ghost" type="button" onclick="openSettingsFromGuide()">立即设置</button>
+      <button class="guide-btn-primary" type="button" onclick="dismissSettingsGuide()">知道了</button>
+    </div>
+  </aside>
 
   <main id="mainContent" class="container" tabindex="-1">
     <!-- Library Bookshelf View -->
@@ -394,6 +406,6 @@
     <svg class="ic" aria-hidden="true"><use href="#ic-arrow-up" /></svg>
   </button>
 
-  <script src="/static/reader.js"></script>
+  <script src="/static/reader.js" defer></script>
 </body>
 </html>
