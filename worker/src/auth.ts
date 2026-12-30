@@ -18,7 +18,7 @@ interface ApiTokenRecord {
 	created_at: number;
 }
 
-function nowIso(): string {
+export function nowIso(): string {
 	return new Date().toISOString().replace(/\.\d{3}Z$/, "Z");
 }
 
@@ -30,7 +30,7 @@ function toHex(bytes: Uint8Array): string {
 	return out;
 }
 
-function randomHex(byteLength: number): string {
+export function randomHex(byteLength: number): string {
 	const buf = new Uint8Array(byteLength);
 	crypto.getRandomValues(buf);
 	return toHex(buf);
@@ -47,12 +47,12 @@ export function timingSafeEqualStr(a: string, b: string): boolean {
 	return diff === 0;
 }
 
-async function sha256Hex(input: string): Promise<string> {
+export async function sha256Hex(input: string): Promise<string> {
 	const digest = await crypto.subtle.digest("SHA-256", encoder.encode(input));
 	return toHex(new Uint8Array(digest));
 }
 
-async function pbkdf2Hex(password: string, salt: string): Promise<string> {
+export async function pbkdf2Hex(password: string, salt: string): Promise<string> {
 	const baseKey = await crypto.subtle.importKey(
 		"raw",
 		encoder.encode(password),
@@ -73,7 +73,10 @@ async function pbkdf2Hex(password: string, salt: string): Promise<string> {
 	return toHex(new Uint8Array(derived));
 }
 
-async function hmacSha256Hex(secret: string, message: string): Promise<string> {
+export async function hmacSha256Hex(
+	secret: string,
+	message: string,
+): Promise<string> {
 	const key = await crypto.subtle.importKey(
 		"raw",
 		encoder.encode(secret),
@@ -85,7 +88,10 @@ async function hmacSha256Hex(secret: string, message: string): Promise<string> {
 	return toHex(new Uint8Array(sig));
 }
 
-async function getSetting(db: D1Database, key: string): Promise<string | null> {
+export async function getSetting(
+	db: D1Database,
+	key: string,
+): Promise<string | null> {
 	const row = await db
 		.prepare("SELECT value FROM app_settings WHERE key = ?")
 		.bind(key)
@@ -93,7 +99,7 @@ async function getSetting(db: D1Database, key: string): Promise<string | null> {
 	return row ? row.value : null;
 }
 
-async function setSetting(
+export async function setSetting(
 	db: D1Database,
 	key: string,
 	value: string,

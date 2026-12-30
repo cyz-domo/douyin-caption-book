@@ -8,6 +8,7 @@ const STORAGE_KEYS = {
   collectionSort: "dybook_collection_sort",
   settingsGuideSeen: "dybook_settings_guide_seen",
   lastRead: "dybook_last_read",
+  guestProgress: "dybook_guest_progress",
 };
 
 const state = {
@@ -27,6 +28,15 @@ const state = {
   chapterCache: new Map(),
   chapterInflight: new Map(),
   chapterRenderSeq: 0,
+  readerSession: {
+    authenticated: false,
+    registration_enabled: false,
+    email_configured: false,
+    user: null,
+  },
+  cloudProgress: new Map(),
+  cloudSyncTimer: null,
+  sendCodeTimers: { register: null, reset_password: null },
 };
 
 const RING_CIRCUMFERENCE = 125.66;
@@ -277,7 +287,111 @@ function toggleIndent() {
   applyTypography();
 }
 
-function saveLastRead(article, chapterIdx, scrollRatio = 0) {
+function loadGuestProgressMap() {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEYS.guestProgress);
+    const parsed = raw ? JSON.parse(raw) : {};
+    return parsed && typeof parsed === "object" ? parsed : {};
+  } catch (_) {
+    return {};
+  }
+}
+
+function saveGuestProgressRecord(record) {
+  try {
+    localStorage.setItem(STORAGE_KEYS.lastRead, JSON.stringify(record));
+    const map = loadGuestProgressMap();
+    map[String(record.articleId)] = record;
+    localStorage.setItem(STORAGE_KEYS.guestProgress, JSON.stringify(map));
+  } catch (_) {}
+}
+
+function collectGuestProgressItems() {
+  const map = loadGuestProgressMap();
+  const last = loadLastRead();
+  if (last && last.articleId && !map[String(last.articleId)]) {
+    map[String(last.articleId)] = last;
+  }
+  return Object.values(map)
+    .filter((r) => r && r.articleId)
+    .map((r) => ({
+      article_id: Number(r.articleId),
+      chapter_idx: Number(r.chapterIdx || 0),
+      chapter_title: String(r.chapterTitle || ""),
+      scroll_ratio: Number(r.scrollRatio || 0),
+      updated_at: Number(r.updatedAt || Date.now()),
+    }));
+}
+
+function normalizeCloudProgressItem(it) {
+  return {
+    articleId: Number(it.article_id),
+    chapterIdx: Number(it.chapter_idx || 0),
+    title: it.title || "",
+    chapterTitle: it.chapter_title || "",
+    scrollRatio: Math.max(0, Math.min(1, Number(it.scroll_ratio) || 0)),
+    updatedAt: Number(it.updated_at || 0),
+    authorName: it.author_name || "",
+    coverPath: it.cover_path || "",
+    chapterCount: Number(it.chapter_count || 0),
+  };
+}
+
+function setCloudProgressItems(items) {
+  state.cloudProgress = new Map();
+  (items || []).forEach((raw) => {
+    const norm = normalizeCloudProgressItem(raw);
+    if (norm.articleId) state.cloudProgress.set(norm.articleId, norm);
+  });
+}
+
+function getLatestProgress() {
+  if (state.readerSession.authenticated && state.cloudProgress.size > 0) {
+    let latest = null;
+    state.cloudProgress.forEach((item) => {
+      if (!latest || (item.updatedAt || 0) > (latest.updatedAt || 0)) {
+        latest = item;
+      }
+    });
+    if (latest) return latest;
+  }
+  return loadLastRead();
+}
+
+function getArticleProgress(articleId) {
+  const aid = Number(articleId);
+  if (state.readerSession.authenticated) {
+    return state.cloudProgress.get(aid) || null;
+  }
+  const map = loadGuestProgressMap();
+  if (map[String(aid)]) return map[String(aid)];
+  const last = loadLastRead();
+  return last && Number(last.articleId) === aid ? last : null;
+}
+
+function pushCloudProgressNow(record, useBeacon = false) {
+  if (!state.readerSession.authenticated || !record || !record.articleId) return;
+  const payload = JSON.stringify({
+    chapter_idx: Number(record.chapterIdx || 0),
+    chapter_title: String(record.chapterTitle || ""),
+    scroll_ratio: Number(record.scrollRatio || 0),
+    updated_at: Number(record.updatedAt || Date.now()),
+  });
+  const url = `/api/reader/progress/${record.articleId}`;
+  if (useBeacon && navigator.sendBeacon) {
+    const blob = new Blob([payload], { type: "application/json" });
+    navigator.sendBeacon(url, blob);
+    return;
+  }
+  fetch(url, {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: payload,
+    keepalive: Boolean(useBeacon),
+  }).catch(() => {});
+}
+
+function saveLastRead(article, chapterIdx, scrollRatio = 0, immediate = false) {
   if (!article) return;
   const chapters = article.chapters || [];
   const ch = chapters[chapterIdx] || chapters[0];
@@ -289,16 +403,55 @@ function saveLastRead(article, chapterIdx, scrollRatio = 0) {
     scrollRatio: Math.max(0, Math.min(1, Number(scrollRatio) || 0)),
     updatedAt: Date.now(),
   };
-  try {
-    localStorage.setItem(STORAGE_KEYS.lastRead, JSON.stringify(record));
-  } catch (_) {}
+  if (state.readerSession.authenticated) {
+    const existing = state.cloudProgress.get(Number(article.id));
+    state.cloudProgress.set(Number(article.id), {
+      ...(existing || {}),
+      ...record,
+      authorName: article.author_name || existing?.authorName || "",
+      coverPath: article.cover_path || existing?.coverPath || "",
+      chapterCount: chapters.length || existing?.chapterCount || 0,
+    });
+    if (immediate) {
+      if (state.cloudSyncTimer) {
+        clearTimeout(state.cloudSyncTimer);
+        state.cloudSyncTimer = null;
+      }
+      pushCloudProgressNow(record, false);
+    } else if (!state.cloudSyncTimer) {
+      state.cloudSyncTimer = setTimeout(() => {
+        state.cloudSyncTimer = null;
+        const latest = state.cloudProgress.get(Number(article.id));
+        if (latest) pushCloudProgressNow(latest, false);
+      }, 2500);
+    }
+    return;
+  }
+  saveGuestProgressRecord(record);
 }
 
-function flushCurrentScrollProgress() {
+function flushCurrentScrollProgress(useBeacon = false) {
   if (!document.body.classList.contains("is-reading") || !state.currentArticle) return;
   const maxScroll = Math.max(0, document.documentElement.scrollHeight - window.innerHeight);
   const ratio = maxScroll > 0 ? Math.max(0, Math.min(1, window.scrollY / maxScroll)) : 0;
-  saveLastRead(state.currentArticle, state.currentChapterIdx, ratio);
+  if (state.readerSession.authenticated && useBeacon) {
+    const chapters = state.currentArticle.chapters || [];
+    const ch = chapters[state.currentChapterIdx] || chapters[0];
+    const record = {
+      articleId: state.currentArticle.id,
+      chapterIdx: state.currentChapterIdx,
+      chapterTitle: chapters.length > 1 && ch ? ch.display_title || ch.title || "" : "",
+      scrollRatio: ratio,
+      updatedAt: Date.now(),
+    };
+    if (state.cloudSyncTimer) {
+      clearTimeout(state.cloudSyncTimer);
+      state.cloudSyncTimer = null;
+    }
+    pushCloudProgressNow(record, true);
+    return;
+  }
+  saveLastRead(state.currentArticle, state.currentChapterIdx, ratio, true);
 }
 
 function loadLastRead() {
@@ -311,6 +464,10 @@ function loadLastRead() {
     return null;
   }
 }
+
+window.addEventListener("pagehide", () => {
+  flushCurrentScrollProgress(true);
+});
 
 function dismissContinueBar() {
   state.continueDismissed = true;
@@ -409,7 +566,7 @@ function buildCoverInner(article, eager = false) {
 
 function renderContinueBar() {
   const bar = document.getElementById("continueBar");
-  const last = loadLastRead();
+  const last = getLatestProgress();
   if (!last || state.continueDismissed) {
     bar.classList.add("hidden");
     return;
@@ -684,7 +841,7 @@ async function openArticle(
   historyMode = "push",
   preferOverview = false
 ) {
-  const prevLast = restoreScroll ? loadLastRead() : null;
+  const prevLast = restoreScroll ? getArticleProgress(articleId) : null;
   if (!state.currentArticle || state.currentArticle.id !== articleId) {
     const data = await api(`/api/articles/${articleId}?summary=1`);
     state.currentArticle = data.article;
@@ -701,7 +858,7 @@ async function openArticle(
       history.replaceState({ articleId, view: "collection" }, "", query);
     }
     window.scrollTo({ top: 0, behavior: "auto" });
-    const last = loadLastRead();
+    const last = getArticleProgress(articleId);
     const resumeIdx =
       last && last.articleId === articleId && last.chapterIdx >= 0 && last.chapterIdx < chapters.length
         ? last.chapterIdx
@@ -753,7 +910,7 @@ function openCollectionOverview() {
 
 function openCollectionChapter(idx, restoreScroll = false) {
   if (!state.currentArticle) return;
-  const prevLast = restoreScroll ? loadLastRead() : null;
+  const prevLast = restoreScroll ? getArticleProgress(state.currentArticle.id) : null;
   const chapters = state.currentArticle.chapters || [];
   state.currentChapterIdx = Math.max(0, Math.min(idx, Math.max(0, chapters.length - 1)));
   state.tocOpen = chapters.length > 1 && window.innerWidth > 900;
@@ -814,7 +971,7 @@ function renderCollection() {
     ? art.total_words
     : chapters.reduce((sum, ch) => sum + getChapterWordCount(ch), 0);
   const totalMins = Math.max(1, Math.round(totalWords / 350));
-  const last = loadLastRead();
+  const last = getArticleProgress(art.id);
   const hasResume = last && last.articleId === art.id && last.chapterIdx >= 0 && last.chapterIdx < chapters.length;
   const resumeIdx = hasResume ? last.chapterIdx : 0;
   const ctaText = hasResume ? `继续第 ${resumeIdx + 1} 章` : "开始阅读";
@@ -851,7 +1008,7 @@ function renderCollectionChapters() {
   if (!art) return;
   const chapters = art.chapters || [];
   const q = ((document.getElementById("chapSearchInput")?.value) || "").trim().toLowerCase();
-  const last = loadLastRead();
+  const last = getArticleProgress(art.id);
   const lastChapIdx = last && last.articleId === art.id ? last.chapterIdx : -1;
 
   document.querySelectorAll(".seg-btn[data-cview]").forEach((btn) => {
@@ -1232,4 +1389,393 @@ function escapeHtml(str) {
 }
 
 applyTypography();
+initDialogLightDismissFallback();
+loadReaderSession();
 loadArticles();
+
+/* ---------- Reader Account & Cloud Progress UI ---------- */
+
+function initDialogLightDismissFallback() {
+  if ("closedBy" in HTMLDialogElement.prototype) return;
+  const isOutside = (e, dialog) => {
+    const r = dialog.getBoundingClientRect();
+    return e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom;
+  };
+  document.querySelectorAll('dialog[closedby="any"]').forEach((dialog) => {
+    let pressedOutside = false;
+    dialog.addEventListener("pointerdown", (e) => {
+      pressedOutside = isOutside(e, dialog);
+    });
+    dialog.addEventListener("pointerup", (e) => {
+      if (pressedOutside && isOutside(e, dialog)) dialog.close();
+    });
+  });
+}
+
+async function readerApi(url, options = {}) {
+  const res = await fetch(url, {
+    headers: { "Content-Type": "application/json", ...(options.headers || {}) },
+    ...options,
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    throw new Error(data.detail || `请求失败 (${res.status})`);
+  }
+  return data;
+}
+
+function updateReaderAuthUI() {
+  const authBtn = document.getElementById("readerAuthBtn");
+  const accountBtn = document.getElementById("readerAccountBtn");
+  const labelEl = document.getElementById("readerAccountLabel");
+  const emailEl = document.getElementById("readerMenuEmail");
+  const notReadyNote = document.getElementById("readerEmailNotReadyNote");
+  const sess = state.readerSession;
+
+  if (!authBtn || !accountBtn) return;
+
+  if (sess.authenticated && sess.user) {
+    authBtn.classList.add("hidden");
+    accountBtn.classList.remove("hidden");
+    const display = sess.user.nickname || (sess.user.email || "").split("@")[0] || "读者";
+    if (labelEl) labelEl.textContent = display;
+    if (emailEl) emailEl.textContent = sess.user.email || "";
+  } else {
+    accountBtn.classList.add("hidden");
+    authBtn.classList.toggle("hidden", !sess.registration_enabled);
+  }
+
+  if (notReadyNote) {
+    notReadyNote.classList.toggle("hidden", Boolean(sess.email_configured));
+  }
+}
+
+async function loadCloudProgressAfterLogin(mergeGuest = false) {
+  if (!state.readerSession.authenticated) return;
+  try {
+    if (mergeGuest) {
+      const guestItems = collectGuestProgressItems();
+      const data = await readerApi("/api/reader/progress/sync", {
+        method: "POST",
+        body: JSON.stringify({ items: guestItems }),
+      });
+      setCloudProgressItems(data.items || []);
+    } else {
+      const data = await readerApi("/api/reader/progress");
+      setCloudProgressItems(data.items || []);
+    }
+  } catch (_) {}
+  renderContinueBar();
+  if (document.getElementById("view-collection")?.classList.contains("active")) {
+    renderCollection();
+  }
+}
+
+async function loadReaderSession() {
+  try {
+    const data = await readerApi("/api/reader/session");
+    state.readerSession = {
+      authenticated: Boolean(data.authenticated),
+      registration_enabled: Boolean(data.registration_enabled),
+      email_configured: Boolean(data.email_configured),
+      user: data.user || null,
+    };
+    updateReaderAuthUI();
+    if (state.readerSession.authenticated) {
+      await loadCloudProgressAfterLogin(false);
+    }
+  } catch (_) {
+    // Local mode or offline: keep guest browser behavior silently
+  }
+}
+
+function setReaderAuthMsg(msg, type = "error") {
+  const el = document.getElementById("readerAuthMsg");
+  if (!el) return;
+  if (!msg) {
+    el.classList.add("hidden");
+    el.textContent = "";
+    return;
+  }
+  el.textContent = msg;
+  el.className = `dialog-msg dialog-msg-${type}`;
+  el.classList.remove("hidden");
+}
+
+function switchReaderAuthMode(mode) {
+  const titles = {
+    login: "登录阅读账户",
+    register: "注册阅读账户",
+    reset: "找回登录密码",
+  };
+  document.getElementById("readerAuthTitle").textContent = titles[mode] || titles.login;
+  document.querySelectorAll(".auth-mode-tabs .seg-btn").forEach((btn) => {
+    btn.classList.toggle("active", btn.dataset.authMode === mode);
+  });
+  document.getElementById("readerLoginForm").classList.toggle("hidden", mode !== "login");
+  document.getElementById("readerRegisterForm").classList.toggle("hidden", mode !== "register");
+  document.getElementById("readerResetForm").classList.toggle("hidden", mode !== "reset");
+  setReaderAuthMsg("");
+}
+
+function openReaderAuthDialog(mode = "login") {
+  closeAllPopovers();
+  updateReaderAuthUI();
+  switchReaderAuthMode(mode);
+  const dialog = document.getElementById("readerAuthDialog");
+  if (dialog && !dialog.open) dialog.showModal();
+}
+
+function closeReaderAuthDialog() {
+  const dialog = document.getElementById("readerAuthDialog");
+  if (dialog && dialog.open) dialog.close();
+}
+
+function togglePasswordVisibility(inputId) {
+  const input = document.getElementById(inputId);
+  if (!input) return;
+  input.type = input.type === "password" ? "text" : "password";
+}
+
+function startSendCodeCooldown(purpose, btnId, seconds = 60) {
+  const btn = document.getElementById(btnId);
+  if (!btn) return;
+  if (state.sendCodeTimers[purpose]) {
+    clearInterval(state.sendCodeTimers[purpose]);
+  }
+  let left = seconds;
+  btn.disabled = true;
+  btn.textContent = `${left}s 后重发`;
+  state.sendCodeTimers[purpose] = setInterval(() => {
+    left -= 1;
+    if (left <= 0) {
+      clearInterval(state.sendCodeTimers[purpose]);
+      state.sendCodeTimers[purpose] = null;
+      btn.disabled = false;
+      btn.textContent = "发送验证码";
+    } else {
+      btn.textContent = `${left}s 后重发`;
+    }
+  }, 1000);
+}
+
+async function sendReaderCode(purpose) {
+  const emailInput = document.getElementById(
+    purpose === "reset_password" ? "readerResetEmail" : "readerRegEmail"
+  );
+  const btnId =
+    purpose === "reset_password" ? "readerResetSendCodeBtn" : "readerRegSendCodeBtn";
+  const email = (emailInput?.value || "").trim();
+  if (!email) {
+    setReaderAuthMsg("请先填写邮箱地址", "error");
+    emailInput?.focus();
+    return;
+  }
+  const btn = document.getElementById(btnId);
+  btn.disabled = true;
+  btn.textContent = "发送中...";
+  setReaderAuthMsg("");
+  try {
+    await readerApi("/api/reader/send-code", {
+      method: "POST",
+      body: JSON.stringify({ email, purpose }),
+    });
+    setReaderAuthMsg("验证码已发送至邮箱，10 分钟内有效（如未收到请检查垃圾邮件箱）。", "success");
+    startSendCodeCooldown(purpose, btnId, 60);
+  } catch (err) {
+    btn.disabled = false;
+    btn.textContent = "发送验证码";
+    setReaderAuthMsg(err.message, "error");
+  }
+}
+
+async function submitReaderLogin(e) {
+  e.preventDefault();
+  const btn = document.getElementById("readerLoginSubmitBtn");
+  btn.disabled = true;
+  setReaderAuthMsg("");
+  try {
+    const data = await readerApi("/api/reader/login", {
+      method: "POST",
+      body: JSON.stringify({
+        email: document.getElementById("readerLoginEmail").value.trim(),
+        password: document.getElementById("readerLoginPassword").value,
+      }),
+    });
+    state.readerSession.authenticated = true;
+    state.readerSession.user = data.user;
+    document.getElementById("readerLoginPassword").value = "";
+    updateReaderAuthUI();
+    closeReaderAuthDialog();
+    await loadCloudProgressAfterLogin(true);
+  } catch (err) {
+    setReaderAuthMsg(err.message, "error");
+  } finally {
+    btn.disabled = false;
+  }
+}
+
+async function submitReaderRegister(e) {
+  e.preventDefault();
+  const btn = document.getElementById("readerRegSubmitBtn");
+  btn.disabled = true;
+  setReaderAuthMsg("");
+  try {
+    const data = await readerApi("/api/reader/register", {
+      method: "POST",
+      body: JSON.stringify({
+        email: document.getElementById("readerRegEmail").value.trim(),
+        code: document.getElementById("readerRegCode").value.trim(),
+        nickname: document.getElementById("readerRegNickname").value.trim(),
+        password: document.getElementById("readerRegPassword").value,
+      }),
+    });
+    state.readerSession.authenticated = true;
+    state.readerSession.user = data.user;
+    document.getElementById("readerRegPassword").value = "";
+    document.getElementById("readerRegCode").value = "";
+    updateReaderAuthUI();
+    closeReaderAuthDialog();
+    await loadCloudProgressAfterLogin(true);
+  } catch (err) {
+    setReaderAuthMsg(err.message, "error");
+  } finally {
+    btn.disabled = false;
+  }
+}
+
+async function submitReaderReset(e) {
+  e.preventDefault();
+  const btn = document.getElementById("readerResetSubmitBtn");
+  btn.disabled = true;
+  setReaderAuthMsg("");
+  try {
+    const email = document.getElementById("readerResetEmail").value.trim();
+    await readerApi("/api/reader/reset-password", {
+      method: "POST",
+      body: JSON.stringify({
+        email,
+        code: document.getElementById("readerResetCode").value.trim(),
+        new_password: document.getElementById("readerResetPassword").value,
+      }),
+    });
+    document.getElementById("readerResetPassword").value = "";
+    document.getElementById("readerResetCode").value = "";
+    document.getElementById("readerLoginEmail").value = email;
+    switchReaderAuthMode("login");
+    setReaderAuthMsg("密码已重置，请使用新密码登录。", "success");
+  } catch (err) {
+    setReaderAuthMsg(err.message, "error");
+  } finally {
+    btn.disabled = false;
+  }
+}
+
+async function logoutReader() {
+  closeAllPopovers();
+  try {
+    await readerApi("/api/reader/logout", { method: "POST" });
+  } catch (_) {}
+  state.readerSession.authenticated = false;
+  state.readerSession.user = null;
+  state.cloudProgress = new Map();
+  updateReaderAuthUI();
+  renderContinueBar();
+  if (document.getElementById("view-collection")?.classList.contains("active")) {
+    renderCollection();
+  }
+}
+
+function formatHistoryTime(ts) {
+  if (!ts) return "";
+  const d = new Date(Number(ts));
+  const diffMin = Math.floor((Date.now() - d.getTime()) / 60000);
+  if (diffMin < 1) return "刚刚";
+  if (diffMin < 60) return `${diffMin} 分钟前`;
+  const diffHour = Math.floor(diffMin / 60);
+  if (diffHour < 24) return `${diffHour} 小时前`;
+  const mm = String(d.getMonth() + 1).padStart(2, "0");
+  const dd = String(d.getDate()).padStart(2, "0");
+  return `${d.getFullYear()}-${mm}-${dd}`;
+}
+
+async function openReaderHistoryDialog() {
+  closeAllPopovers();
+  if (!state.readerSession.authenticated) {
+    openReaderAuthDialog("login");
+    return;
+  }
+  const dialog = document.getElementById("readerHistoryDialog");
+  const listEl = document.getElementById("readerHistoryList");
+  if (listEl) listEl.innerHTML = `<div class="history-empty">正在加载阅读记录…</div>`;
+  if (dialog && !dialog.open) dialog.showModal();
+  try {
+    const data = await readerApi("/api/reader/progress");
+    setCloudProgressItems(data.items || []);
+    renderReaderHistoryList();
+  } catch (err) {
+    if (listEl) listEl.innerHTML = `<div class="history-empty">${escapeHtml(err.message)}</div>`;
+  }
+}
+
+function closeReaderHistoryDialog() {
+  const dialog = document.getElementById("readerHistoryDialog");
+  if (dialog && dialog.open) dialog.close();
+}
+
+function renderReaderHistoryList() {
+  const listEl = document.getElementById("readerHistoryList");
+  if (!listEl) return;
+  const items = Array.from(state.cloudProgress.values()).sort(
+    (a, b) => (b.updatedAt || 0) - (a.updatedAt || 0)
+  );
+  if (!items.length) {
+    listEl.innerHTML = `<div class="history-empty">还没有阅读记录，打开任意书目后将自动同步到这里。</div>`;
+    return;
+  }
+  listEl.innerHTML = items
+    .map((it) => {
+      const thumb = it.coverPath
+        ? `<img class="history-thumb" src="${escapeHtml(it.coverPath)}" alt="" loading="lazy" />`
+        : `<div class="history-thumb history-thumb-empty">书</div>`;
+      const parts = [];
+      if (it.authorName) parts.push(it.authorName);
+      if (it.chapterCount > 1) {
+        parts.push(
+          it.chapterTitle
+            ? `第 ${it.chapterIdx + 1} 章 · ${it.chapterTitle}`
+            : `第 ${it.chapterIdx + 1} / ${it.chapterCount} 章`
+        );
+      }
+      if (it.scrollRatio >= 0.03) parts.push(`已读 ${Math.round(it.scrollRatio * 100)}%`);
+      parts.push(formatHistoryTime(it.updatedAt));
+      return `
+        <div class="history-item">
+          <button class="history-main" type="button" onclick="resumeFromHistory(${it.articleId}, ${it.chapterIdx})">
+            ${thumb}
+            <div class="history-meta">
+              <div class="history-title">${escapeHtml(it.title || `书目 #${it.articleId}`)}</div>
+              <div class="history-sub">${escapeHtml(parts.filter(Boolean).join(" · "))}</div>
+            </div>
+          </button>
+          <button class="icon-btn icon-btn-sm" type="button" onclick="deleteHistoryItem(${it.articleId})" title="移除此记录" aria-label="移除阅读记录">
+            <svg class="ic ic-sm" aria-hidden="true"><use href="#ic-trash" /></svg>
+          </button>
+        </div>`;
+    })
+    .join("");
+}
+
+function resumeFromHistory(articleId, chapterIdx) {
+  closeReaderHistoryDialog();
+  openArticle(articleId, chapterIdx || 0, true);
+}
+
+async function deleteHistoryItem(articleId) {
+  try {
+    await readerApi(`/api/reader/progress/${articleId}`, { method: "DELETE" });
+    state.cloudProgress.delete(Number(articleId));
+    renderReaderHistoryList();
+    renderContinueBar();
+  } catch (_) {}
+}

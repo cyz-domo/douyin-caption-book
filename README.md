@@ -12,7 +12,8 @@
 - **前后台分离架构**：
   - **公开前台（`/`）**：纯阅读界面，支持文章搜索、合集总览、按章懒加载、评论区、阅读排版调节（字号、暖纸/护眼绿/夜间主题、字体、首行缩进）及导出 Markdown / 独立 HTML。
   - **受保护后台（`/admin`）**：集成管理员登录门禁与防爆破锁定（5 次失败锁定 15 分钟），支持单作品/作者批量采集（本地模式）、素材库编辑、多作品排序合并成书、章节批量管理、排版预设及 API Token 管理。
-- **Cloudflare Workers 云端托管**：`worker/` 目录提供基于 TypeScript + D1（SQLite）+ R2（WebP 封面）+ Workers Static Assets 的无服务器版本，前端复用 `static/`。本地负责 Playwright 采集，通过 `cli.py sync` 一键增量推送到云端。
+- **Cloudflare Workers 云端托管**：`worker/` 目录提供基于 TypeScript + D1（SQLite）+ R2（WebP 封面）+ Workers Static Assets 的无服务器版本，前端复用 `static/`。本地负责 Playwright 采集，既可通过 `cli.py sync` 也可在本地网页后台配置 Worker 地址与 API Token 后**一键推送同步**到云端。
+- **读者自注册与云端阅读进度**：云端前台开放读者邮箱验证码自注册、登录、找回密码与跨设备阅读记录/进度同步（不登录默认作为游客保存在浏览器）；读者账户与后台 `/admin` 严格隔离，支持在云端 `/admin` 配置 Resend / Brevo / Webhook 发信服务。
 - **持久化登录态 & 跨环境迁移**：基于 Playwright `launch_persistent_context` 保存完整的浏览器上下文，支持后台一键导出/导入 `douyin_auth_state.json` 或粘贴 `Cookie`，方便本地扫码后迁移到无桌面 Linux 服务器。
 - **AI 友好的 CLI 工具（`cli.py`）**：全命令输出标准 JSON，支持 AI Agent 直接调用完成采集、查询、编辑、发布与云端同步。
 

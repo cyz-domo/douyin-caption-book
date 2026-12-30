@@ -1,6 +1,8 @@
 import * as auth from "./auth.ts";
 import * as db from "./db.ts";
+import * as mailer from "./mailer.ts";
 import * as parser from "./parser.ts";
+import * as readerAuth from "./readerAuth.ts";
 import type {
 	ArticleDTO,
 	ArticleSummaryDTO,
@@ -612,6 +614,181 @@ export default {
 				});
 			}
 
+			// ---------- Public Reader Account & Progress Endpoints ----------
+			if (path.startsWith("/api/reader/")) {
+				const isHttps = url.protocol === "https:";
+				if (path === "/api/reader/session" && method === "GET") {
+					const [cfg, user] = await Promise.all([
+						mailer.getEmailConfig(env.DB),
+						readerAuth.getReaderFromRequest(request, env),
+					]);
+					return jsonNoStore({
+						authenticated: Boolean(user),
+						registration_enabled: cfg.registration_enabled,
+						email_configured: mailer.isEmailConfigured(cfg),
+						user,
+					});
+				}
+
+				if (path === "/api/reader/send-code" && method === "POST") {
+					const body = await readJsonBody<{ email?: string; purpose?: string }>(
+						request,
+					);
+					const purpose =
+						body?.purpose === "reset_password" ? "reset_password" : "register";
+					try {
+						const res = await readerAuth.sendVerificationCode(
+							env,
+							body?.email || "",
+							purpose,
+							auth.getClientIp(request),
+						);
+						return jsonNoStore(res);
+					} catch (err) {
+						const e = err as { status?: number; detail?: string };
+						return jsonError(
+							e.detail || "验证码发送失败",
+							typeof e.status === "number" ? e.status : 500,
+						);
+					}
+				}
+
+				if (path === "/api/reader/register" && method === "POST") {
+					const body = await readJsonBody<{
+						email?: string;
+						code?: string;
+						password?: string;
+						nickname?: string;
+					}>(request);
+					try {
+						const user = await readerAuth.registerReader(env, body || {});
+						const token = await readerAuth.createReaderSessionToken(env, user);
+						return jsonNoStore(
+							{ authenticated: true, user },
+							200,
+							{ "Set-Cookie": readerAuth.buildReaderCookieHeader(token, isHttps) },
+						);
+					} catch (err) {
+						const e = err as { status?: number; detail?: string };
+						return jsonError(
+							e.detail || "注册失败",
+							typeof e.status === "number" ? e.status : 400,
+						);
+					}
+				}
+
+				if (path === "/api/reader/login" && method === "POST") {
+					const body = await readJsonBody<{ email?: string; password?: string }>(
+						request,
+					);
+					try {
+						const user = await readerAuth.loginReader(
+							env,
+							body || {},
+							auth.getClientIp(request),
+						);
+						const token = await readerAuth.createReaderSessionToken(env, user);
+						return jsonNoStore(
+							{ authenticated: true, user },
+							200,
+							{ "Set-Cookie": readerAuth.buildReaderCookieHeader(token, isHttps) },
+						);
+					} catch (err) {
+						const e = err as { status?: number; detail?: string };
+						return jsonError(
+							e.detail || "登录失败",
+							typeof e.status === "number" ? e.status : 401,
+						);
+					}
+				}
+
+				if (path === "/api/reader/reset-password" && method === "POST") {
+					const body = await readJsonBody<{
+						email?: string;
+						code?: string;
+						new_password?: string;
+					}>(request);
+					try {
+						await readerAuth.resetReaderPassword(env, body || {});
+						return jsonNoStore({ reset: true });
+					} catch (err) {
+						const e = err as { status?: number; detail?: string };
+						return jsonError(
+							e.detail || "密码重置失败",
+							typeof e.status === "number" ? e.status : 400,
+						);
+					}
+				}
+
+				if (path === "/api/reader/logout" && method === "POST") {
+					return jsonNoStore({ authenticated: false }, 200, {
+						"Set-Cookie": readerAuth.buildClearReaderCookieHeader(),
+					});
+				}
+
+				// Protected reader progress routes (require dybook_reader_session)
+				const readerUser = await readerAuth.getReaderFromRequest(request, env);
+				if (!readerUser) {
+					return jsonError("请先登录阅读账户", 401);
+				}
+
+				if (path === "/api/reader/progress" && method === "GET") {
+					return jsonNoStore({
+						items: await readerAuth.listReaderProgress(env.DB, readerUser.id),
+					});
+				}
+
+				if (path === "/api/reader/progress/sync" && method === "POST") {
+					const body = await readJsonBody<{
+						items?: Array<{
+							article_id?: number;
+							chapter_idx?: number;
+							chapter_title?: string;
+							scroll_ratio?: number;
+							updated_at?: number;
+						}>;
+					}>(request);
+					const items = await readerAuth.mergeReaderProgress(
+						env.DB,
+						readerUser.id,
+						Array.isArray(body?.items) ? body.items : [],
+					);
+					return jsonNoStore({ items });
+				}
+
+				const progMatch = /^\/api\/reader\/progress\/(\d+)$/.exec(path);
+				if (progMatch) {
+					const articleId = Number(progMatch[1]);
+					if (method === "PUT" || method === "POST") {
+						const body = await readJsonBody<{
+							chapter_idx?: number;
+							chapter_title?: string;
+							scroll_ratio?: number;
+							updated_at?: number;
+						}>(request);
+						if (!body) return jsonError("无效的进度数据", 400);
+						const ok = await readerAuth.upsertReaderProgress(
+							env.DB,
+							readerUser.id,
+							articleId,
+							body,
+						);
+						if (!ok) return jsonError("文章不存在", 404);
+						return jsonNoStore({ saved: true });
+					}
+					if (method === "DELETE") {
+						const deleted = await readerAuth.deleteReaderProgress(
+							env.DB,
+							readerUser.id,
+							articleId,
+						);
+						return jsonNoStore({ deleted });
+					}
+				}
+
+				return jsonError("接口不存在", 404);
+			}
+
 			// ---------- Public Admin Auth Endpoints ----------
 			if (path === "/api/admin/login" && method === "POST") {
 				const body = await readJsonBody<{ username?: string; password?: string }>(
@@ -722,6 +899,66 @@ export default {
 							await auth.revokeApiToken(env);
 							return jsonNoStore({ configured: false });
 						}
+					}
+
+					if (path === "/api/admin/email-config") {
+						if (method === "GET") {
+							return jsonNoStore(
+								await mailer.getPublicEmailConfigSummary(env.DB),
+							);
+						}
+						if (method === "POST") {
+							const body = await readJsonBody<{
+								provider?: string;
+								api_key?: string;
+								clear_api_key?: boolean;
+								from_email?: string;
+								from_name?: string;
+								webhook_url?: string;
+								registration_enabled?: boolean;
+							}>(request);
+							if (!body) return jsonError("无效的请求体", 400);
+							try {
+								return jsonNoStore(await mailer.saveEmailConfig(env.DB, body));
+							} catch (err) {
+								return jsonError(
+									err instanceof Error ? err.message : "保存发信配置失败",
+									400,
+								);
+							}
+						}
+					}
+
+					if (path === "/api/admin/email-config/test" && method === "POST") {
+						const body = await readJsonBody<{ to?: string }>(request);
+						const to = readerAuth.normalizeEmail(body?.to);
+						if (!readerAuth.isValidEmail(to)) {
+							return jsonError("请输入有效的测试收件邮箱", 400);
+						}
+						const cfg = await mailer.getEmailConfig(env.DB);
+						try {
+							await mailer.sendTestEmail(cfg, to);
+							return jsonNoStore({ sent: true, to });
+						} catch (err) {
+							return jsonError(
+								err instanceof Error ? err.message : "测试邮件发送失败",
+								502,
+							);
+						}
+					}
+
+					if (path === "/api/admin/readers" && method === "GET") {
+						return jsonNoStore({
+							readers: await readerAuth.listAdminReaders(env.DB),
+						});
+					}
+
+					const adminReaderMatch = /^\/api\/admin\/readers\/(\d+)$/.exec(path);
+					if (adminReaderMatch && method === "DELETE") {
+						const userId = Number(adminReaderMatch[1]);
+						const deleted = await readerAuth.deleteAdminReader(env.DB, userId);
+						if (!deleted) return jsonError("读者账户不存在", 404);
+						return jsonNoStore({ deleted: true });
 					}
 
 					// Works management

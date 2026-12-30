@@ -274,187 +274,21 @@ def _run_remote(args: argparse.Namespace) -> None:
         _run_sync(args)
 
 
-def _sync_request(
-    server: str,
-    token: str,
-    method: str,
-    path: str,
-    body: bytes | dict[str, Any] | None = None,
-    content_type: str = "application/json",
-    timeout: int = 120,
-    retries: int = 4,
-) -> Any:
-    import time
-
-    url = server.rstrip("/") + path
-    headers: dict[str, str] = {"User-Agent": "dybook-cli/2.0"}
-    if token:
-        headers["Authorization"] = f"Bearer {token}"
-    data: bytes | None = None
-    if isinstance(body, dict):
-        data = json.dumps(body, ensure_ascii=False).encode("utf-8")
-        headers["Content-Type"] = "application/json"
-    elif body is not None:
-        data = body
-        headers["Content-Type"] = content_type
-
-    last_exc: Exception | None = None
-    for attempt in range(retries):
-        req = urllib.request.Request(url, data=data, headers=headers, method=method)
-        try:
-            with urllib.request.urlopen(req, timeout=timeout) as resp:
-                raw = resp.read().decode("utf-8")
-                return json.loads(raw) if raw else {}
-        except urllib.error.HTTPError as exc:
-            err_body = exc.read().decode("utf-8", errors="replace")
-            try:
-                detail = json.loads(err_body).get("detail", err_body)
-            except Exception:
-                detail = err_body
-            if exc.code >= 500 and attempt < retries - 1:
-                last_exc = RuntimeError(f"{method} {path} failed ({exc.code}): {detail}")
-                time.sleep(1.5 * (attempt + 1))
-                continue
-            raise RuntimeError(f"{method} {path} failed ({exc.code}): {detail}") from exc
-        except (urllib.error.URLError, TimeoutError, OSError) as exc:
-            last_exc = exc
-            if attempt < retries - 1:
-                time.sleep(1.5 * (attempt + 1))
-                continue
-            raise RuntimeError(f"{method} {path} failed: {exc}") from exc
-    if last_exc:
-        raise RuntimeError(f"{method} {path} failed: {last_exc}") from last_exc
-
-
 def _run_sync(args: argparse.Namespace) -> None:
-    from concurrent.futures import ThreadPoolExecutor, as_completed
-    from app import db
-    from app.config import COVERS_DIR
+    from app import cloud_sync
 
-    server = args.server.rstrip("/")
-    token = args.token
-    if not server:
-        print(json.dumps({"error": "请通过 --server 或 DYBOOK_SERVER 指定目标 Worker 地址"}, ensure_ascii=False), file=sys.stderr)
-        sys.exit(1)
-    if not token:
-        print(json.dumps({"error": "请通过 --token 或 DYBOOK_TOKEN 指定 API Token"}, ensure_ascii=False), file=sys.stderr)
-        sys.exit(1)
-
-    db.init_db()
-    manifest = _sync_request(server, token, "GET", "/api/sync/manifest")
-    remote_works: dict[str, Any] = manifest.get("works") or {}
-    remote_articles: dict[str, Any] = manifest.get("articles") or {}
-    remote_comment_counts: dict[str, int] = manifest.get("comment_counts") or {}
-    remote_covers = set(manifest.get("covers") or [])
-
-    # 1. Load local DB rows
-    with db.get_conn() as conn:
-        local_works = [dict(r) for r in conn.execute("SELECT * FROM works ORDER BY create_time ASC").fetchall()]
-        local_articles = [dict(r) for r in conn.execute("SELECT * FROM articles ORDER BY id ASC").fetchall()]
-        local_chapters_by_art: dict[int, list[dict[str, Any]]] = {}
-        for r in conn.execute("SELECT * FROM article_chapters ORDER BY article_id ASC, chapter_order ASC, id ASC").fetchall():
-            local_chapters_by_art.setdefault(int(r["article_id"]), []).append(dict(r))
-        local_comments_by_work: dict[str, list[dict[str, Any]]] = {}
-        for r in conn.execute("SELECT * FROM work_comments ORDER BY aweme_id ASC, sort_order ASC").fetchall():
-            local_comments_by_work.setdefault(str(r["aweme_id"]), []).append(dict(r))
-
-    # 2. Upload missing covers to R2 concurrently
-    cover_files_to_upload: list[Path] = []
-    covers_skipped = 0
-    if COVERS_DIR.is_dir():
-        for f in sorted(COVERS_DIR.iterdir()):
-            if not f.is_file():
-                continue
-            if not args.force and f.name in remote_covers:
-                covers_skipped += 1
-                continue
-            cover_files_to_upload.append(f)
-
-    def _upload_cover(path: Path) -> str:
-        ext = path.suffix.lower()
-        ctype = {
-            ".webp": "image/webp",
-            ".jpg": "image/jpeg",
-            ".jpeg": "image/jpeg",
-            ".png": "image/png",
-        }.get(ext, "application/octet-stream")
-        _sync_request(
-            server,
-            token,
-            "PUT",
-            f"/api/sync/media/covers/{urllib.parse.quote(path.name)}",
-            body=path.read_bytes(),
-            content_type=ctype,
-            timeout=60,
+    try:
+        result = cloud_sync.sync_to_cloud(
+            server_url=args.server or None,
+            api_token=args.token or None,
+            force=args.force,
+            workers=args.workers,
+            record_history=True,
         )
-        return path.name
-
-    covers_uploaded = 0
-    max_workers = max(1, min(16, int(args.workers)))
-    if cover_files_to_upload:
-        with ThreadPoolExecutor(max_workers=max_workers) as pool:
-            futs = [pool.submit(_upload_cover, fp) for fp in cover_files_to_upload]
-            for fut in as_completed(futs):
-                fut.result()
-                covers_uploaded += 1
-
-    # 3. Sync works in batches of 30
-    works_to_sync: list[dict[str, Any]] = []
-    for w in local_works:
-        rem = remote_works.get(str(w["aweme_id"]))
-        if (
-            args.force
-            or not rem
-            or rem.get("collected_at") != w.get("collected_at")
-            or rem.get("cover_path") != w.get("cover_path")
-        ):
-            works_to_sync.append(w)
-
-    works_synced = 0
-    for i in range(0, len(works_to_sync), 30):
-        batch = works_to_sync[i : i + 30]
-        _sync_request(server, token, "POST", "/api/sync/works", {"works": batch})
-        works_synced += len(batch)
-
-    # 4. Sync articles & chapters
-    articles_to_sync: list[dict[str, Any]] = []
-    for a in local_articles:
-        rem = remote_articles.get(str(a["id"]))
-        if args.force or not rem or rem.get("updated_at") != a.get("updated_at"):
-            payload = dict(a)
-            payload["chapters"] = local_chapters_by_art.get(int(a["id"]), [])
-            articles_to_sync.append(payload)
-
-    articles_synced = 0
-    if articles_to_sync:
-        _sync_request(server, token, "POST", "/api/sync/articles", {"articles": articles_to_sync})
-        articles_synced = len(articles_to_sync)
-
-    # 5. Sync comments per work where count differs (or all if --force)
-    comments_synced = 0
-    comment_work_ids = set(local_comments_by_work.keys()) | set(remote_comment_counts.keys())
-    for aid in sorted(comment_work_ids):
-        local_list = local_comments_by_work.get(aid, [])
-        rem_cnt = int(remote_comment_counts.get(aid, 0))
-        if args.force or len(local_list) != rem_cnt:
-            _sync_request(
-                server,
-                token,
-                "POST",
-                "/api/sync/comments",
-                {"aweme_id": aid, "comments": local_list},
-            )
-            comments_synced += len(local_list)
-
-    _print_json(
-        {
-            "covers_uploaded": covers_uploaded,
-            "covers_skipped": covers_skipped,
-            "works_synced": works_synced,
-            "articles_synced": articles_synced,
-            "comments_synced": comments_synced,
-        }
-    )
+        _print_json(result)
+    except Exception as exc:
+        print(json.dumps({"error": str(exc)}, ensure_ascii=False), file=sys.stderr)
+        sys.exit(1)
 
 
 def _run_local(args: argparse.Namespace) -> None:

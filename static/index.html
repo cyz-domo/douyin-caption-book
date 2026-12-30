@@ -117,6 +117,17 @@
       <path d="m7 15 5 5 5-5" />
       <path d="m7 9 5-5 5 5" />
     </symbol>
+    <symbol id="ic-user" viewBox="0 0 24 24">
+      <circle cx="12" cy="8" r="4" />
+      <path d="M5 20a7 7 0 0 1 14 0" />
+    </symbol>
+    <symbol id="ic-trash" viewBox="0 0 24 24">
+      <path d="M3 6h18M8 6V4h8v2M6 6l1 14h10l1-14" />
+    </symbol>
+    <symbol id="ic-eye" viewBox="0 0 24 24">
+      <path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7Z" />
+      <circle cx="12" cy="12" r="3" />
+    </symbol>
   </svg>
 
   <div id="readProgress" class="read-progress" aria-hidden="true"></div>
@@ -160,6 +171,16 @@
             <svg class="ic" aria-hidden="true"><use href="#ic-settings" /></svg>
           </a>
         </div>
+
+        <!-- Reader Account Controls (shown when cloud reader accounts are enabled) -->
+        <button id="readerAuthBtn" class="reader-account-btn hidden" type="button" onclick="openReaderAuthDialog('login')" title="登录或注册阅读账户">
+          <svg class="ic ic-sm" aria-hidden="true"><use href="#ic-user" /></svg>
+          <span>登录</span>
+        </button>
+        <button id="readerAccountBtn" class="reader-account-btn reader-account-signed hidden" type="button" popovertarget="readerMenuPopover" title="阅读账户">
+          <svg class="ic ic-sm" aria-hidden="true"><use href="#ic-user" /></svg>
+          <span id="readerAccountLabel" class="reader-account-label"></span>
+        </button>
 
         <!-- Global Reading & Appearance Settings (visible on both Library and Reader) -->
         <button id="typoTrigger" class="icon-btn" type="button" popovertarget="typoPopover" title="阅读与外观设置" aria-label="阅读与外观设置">
@@ -224,6 +245,123 @@
       <span>独立 HTML</span>
     </button>
   </div>
+
+  <!-- Reader Account Menu Popover -->
+  <div id="readerMenuPopover" class="tool-popover tool-popover-sm" popover="auto">
+    <div id="readerMenuEmail" class="popover-account-email"></div>
+    <button class="pop-item" type="button" onclick="openReaderHistoryDialog()">
+      <svg class="ic ic-sm" aria-hidden="true"><use href="#ic-clock" /></svg>
+      <span>阅读记录</span>
+    </button>
+    <button class="pop-item" type="button" onclick="logoutReader()">
+      <svg class="ic ic-sm" aria-hidden="true"><use href="#ic-x" /></svg>
+      <span>退出登录</span>
+    </button>
+  </div>
+
+  <!-- Reader Auth Modal Dialog -->
+  <dialog id="readerAuthDialog" class="reader-dialog" closedby="any" aria-labelledby="readerAuthTitle">
+    <div class="dialog-head">
+      <h1 id="readerAuthTitle" class="dialog-title">登录阅读账户</h1>
+      <button class="icon-btn icon-btn-sm" type="button" onclick="closeReaderAuthDialog()" aria-label="关闭">
+        <svg class="ic" aria-hidden="true"><use href="#ic-x" /></svg>
+      </button>
+    </div>
+    <p class="dialog-sub">登录后跨设备云端同步阅读记录与进度；不登录也会以游客身份保存在当前浏览器。</p>
+
+    <div class="segmented auth-mode-tabs" role="tablist" aria-label="账户操作">
+      <button class="seg-btn active" type="button" data-auth-mode="login" onclick="switchReaderAuthMode('login')">登录</button>
+      <button class="seg-btn" type="button" data-auth-mode="register" onclick="switchReaderAuthMode('register')">注册</button>
+      <button class="seg-btn" type="button" data-auth-mode="reset" onclick="switchReaderAuthMode('reset')">找回密码</button>
+    </div>
+
+    <div id="readerAuthMsg" class="dialog-msg hidden" role="status" aria-live="polite"></div>
+
+    <!-- Sign-in Form -->
+    <form id="readerLoginForm" class="auth-form" onsubmit="submitReaderLogin(event)">
+      <div class="form-field">
+        <label for="readerLoginEmail">邮箱</label>
+        <input id="readerLoginEmail" name="email" type="email" autocomplete="username" spellcheck="false" enterkeyhint="next" placeholder="name@example.com" required />
+      </div>
+      <div class="form-field">
+        <label for="readerLoginPassword">密码</label>
+        <div class="pwd-wrap">
+          <input id="readerLoginPassword" name="password" type="password" autocomplete="current-password" enterkeyhint="done" placeholder="请输入密码" required />
+          <button class="icon-btn icon-btn-sm pwd-toggle" type="button" onclick="togglePasswordVisibility('readerLoginPassword')" aria-label="显示或隐藏密码" title="显示或隐藏密码">
+            <svg class="ic ic-sm" aria-hidden="true"><use href="#ic-eye" /></svg>
+          </button>
+        </div>
+      </div>
+      <button id="readerLoginSubmitBtn" class="dialog-submit-btn" type="submit">登录阅读账户</button>
+    </form>
+
+    <!-- Sign-up Form -->
+    <form id="readerRegisterForm" class="auth-form hidden" onsubmit="submitReaderRegister(event)">
+      <div id="readerEmailNotReadyNote" class="dialog-msg dialog-msg-warn hidden">站点管理员尚未配置发信服务，暂时无法发送注册验证码。</div>
+      <div class="form-field">
+        <label for="readerRegEmail">邮箱</label>
+        <input id="readerRegEmail" name="email" type="email" autocomplete="username" spellcheck="false" enterkeyhint="next" placeholder="name@example.com" required />
+      </div>
+      <div class="form-field">
+        <label for="readerRegCode">邮箱验证码</label>
+        <div class="code-row">
+          <input id="readerRegCode" name="code" type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="6" enterkeyhint="next" placeholder="6 位数字验证码" required />
+          <button id="readerRegSendCodeBtn" class="code-send-btn" type="button" onclick="sendReaderCode('register')">发送验证码</button>
+        </div>
+      </div>
+      <div class="form-field">
+        <label for="readerRegNickname">昵称（可选）</label>
+        <input id="readerRegNickname" name="nickname" type="text" autocomplete="name" maxlength="32" enterkeyhint="next" placeholder="不填默认取邮箱前缀" />
+      </div>
+      <div class="form-field">
+        <label for="readerRegPassword">设置密码（至少 6 位）</label>
+        <div class="pwd-wrap">
+          <input id="readerRegPassword" name="new-password" type="password" autocomplete="new-password" minlength="6" maxlength="128" enterkeyhint="done" placeholder="请设置密码" required />
+          <button class="icon-btn icon-btn-sm pwd-toggle" type="button" onclick="togglePasswordVisibility('readerRegPassword')" aria-label="显示或隐藏密码" title="显示或隐藏密码">
+            <svg class="ic ic-sm" aria-hidden="true"><use href="#ic-eye" /></svg>
+          </button>
+        </div>
+      </div>
+      <button id="readerRegSubmitBtn" class="dialog-submit-btn" type="submit">验证并创建账户</button>
+    </form>
+
+    <!-- Reset Password Form -->
+    <form id="readerResetForm" class="auth-form hidden" onsubmit="submitReaderReset(event)">
+      <div class="form-field">
+        <label for="readerResetEmail">注册邮箱</label>
+        <input id="readerResetEmail" name="email" type="email" autocomplete="username" spellcheck="false" enterkeyhint="next" placeholder="name@example.com" required />
+      </div>
+      <div class="form-field">
+        <label for="readerResetCode">邮箱验证码</label>
+        <div class="code-row">
+          <input id="readerResetCode" name="code" type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="6" enterkeyhint="next" placeholder="6 位数字验证码" required />
+          <button id="readerResetSendCodeBtn" class="code-send-btn" type="button" onclick="sendReaderCode('reset_password')">发送验证码</button>
+        </div>
+      </div>
+      <div class="form-field">
+        <label for="readerResetPassword">新密码（至少 6 位）</label>
+        <div class="pwd-wrap">
+          <input id="readerResetPassword" name="new-password" type="password" autocomplete="new-password" minlength="6" maxlength="128" enterkeyhint="done" placeholder="请输入新密码" required />
+          <button class="icon-btn icon-btn-sm pwd-toggle" type="button" onclick="togglePasswordVisibility('readerResetPassword')" aria-label="显示或隐藏密码" title="显示或隐藏密码">
+            <svg class="ic ic-sm" aria-hidden="true"><use href="#ic-eye" /></svg>
+          </button>
+        </div>
+      </div>
+      <button id="readerResetSubmitBtn" class="dialog-submit-btn" type="submit">重置密码</button>
+    </form>
+  </dialog>
+
+  <!-- Reader Cloud History Dialog -->
+  <dialog id="readerHistoryDialog" class="reader-dialog reader-dialog-lg" closedby="any" aria-labelledby="readerHistoryTitle">
+    <div class="dialog-head">
+      <h1 id="readerHistoryTitle" class="dialog-title">我的阅读记录</h1>
+      <button class="icon-btn icon-btn-sm" type="button" onclick="closeReaderHistoryDialog()" aria-label="关闭">
+        <svg class="ic" aria-hidden="true"><use href="#ic-x" /></svg>
+      </button>
+    </div>
+    <p class="dialog-sub">已绑定当前阅读账户，跨设备自动同步进度。</p>
+    <div id="readerHistoryList" class="history-list"></div>
+  </dialog>
 
   <!-- First-visit Reading Settings Guide -->
   <aside id="settingsGuide" class="settings-guide hidden" role="region" aria-label="阅读设置指南">

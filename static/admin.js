@@ -10,6 +10,7 @@ const state = {
   selectedChapterIds: new Set(),
   selectedAddWorkIds: new Set(),
   scraperEnabled: true,
+  cloudSyncConfigured: false,
 };
 
 async function api(url, options = {}) {
@@ -42,6 +43,11 @@ function applyCapabilities() {
   const batchChapCommentsBtn = document.getElementById("batchChapCommentsBtn");
   const commentsScrapeRow = document.getElementById("commentsScrapeRow");
   const cloudSyncCmd = document.getElementById("cloudSyncCmd");
+  const topbarCloudPushBtn = document.getElementById("topbarCloudPushBtn");
+  const localCloudSyncCard = document.getElementById("localCloudSyncCard");
+  const localCloudPushBar = document.getElementById("localCloudPushBar");
+  const cloudEmailConfigCard = document.getElementById("cloudEmailConfigCard");
+  const cloudReadersCard = document.getElementById("cloudReadersCard");
 
   if (localImportGrid) localImportGrid.classList.toggle("hidden", !localEnabled);
   if (cloudSyncGuide) cloudSyncGuide.classList.toggle("hidden", localEnabled);
@@ -49,6 +55,11 @@ function applyCapabilities() {
   if (batchCommentsBtn) batchCommentsBtn.classList.toggle("hidden", !localEnabled);
   if (batchChapCommentsBtn) batchChapCommentsBtn.classList.toggle("hidden", !localEnabled);
   if (commentsScrapeRow) commentsScrapeRow.classList.toggle("hidden", !localEnabled);
+  if (topbarCloudPushBtn) topbarCloudPushBtn.classList.toggle("hidden", !localEnabled);
+  if (localCloudSyncCard) localCloudSyncCard.classList.toggle("hidden", !localEnabled);
+  if (localCloudPushBar) localCloudPushBar.classList.toggle("hidden", !localEnabled || !state.cloudSyncConfigured);
+  if (cloudEmailConfigCard) cloudEmailConfigCard.classList.toggle("hidden", localEnabled);
+  if (cloudReadersCard) cloudReadersCard.classList.toggle("hidden", localEnabled);
   if (!localEnabled && cloudSyncCmd) {
     cloudSyncCmd.textContent = `python cli.py sync --server ${window.location.origin} --token <你的API_TOKEN>`;
   }
@@ -60,7 +71,10 @@ function showAdminShell() {
   applyCapabilities();
   if (state.scraperEnabled) {
     refreshDouyinAuth();
+    loadCloudSyncConfig();
   } else {
+    loadCloudEmailConfig();
+    loadCloudReaders();
     const activeTab = document.querySelector(".tab-panel.active");
     if (activeTab && activeTab.id === "tab-import") {
       switchAdminTab("articles");
@@ -117,7 +131,13 @@ function switchAdminTab(tab) {
   if (tab === "works") loadWorks();
   if (tab === "articles") loadAdminArticles();
   if (tab === "security") {
-    if (state.scraperEnabled) refreshDouyinAuth();
+    if (state.scraperEnabled) {
+      refreshDouyinAuth();
+      loadCloudSyncConfig();
+    } else {
+      loadCloudEmailConfig();
+      loadCloudReaders();
+    }
     refreshApiTokenStatus();
   }
 }
@@ -1069,3 +1089,249 @@ function escapeHtml(str) {
 }
 
 checkAdminSession();
+
+/* ---------- 本地模式：Cloudflare Worker 一键推送同步 ---------- */
+function showCloudSyncStatus(msg, type = "info") {
+  const el = document.getElementById("cloudSyncStatus");
+  if (!el) return;
+  el.textContent = msg;
+  el.className = `status-banner ${type}`;
+  el.classList.remove("hidden");
+}
+
+function applyCloudSyncConfigUI(cfg) {
+  state.cloudSyncConfigured = Boolean(cfg?.configured);
+  const badge = document.getElementById("cloudSyncBadge");
+  const urlInput = document.getElementById("cloudServerUrl");
+  const tokHint = document.getElementById("cloudTokenSavedHint");
+  const pushBar = document.getElementById("localCloudPushBar");
+  const pushHint = document.getElementById("localCloudPushHint");
+  if (urlInput && cfg?.server_url !== undefined) urlInput.value = cfg.server_url || "";
+  if (tokHint) {
+    tokHint.textContent = cfg?.has_token ? `（已保存：${cfg.token_preview}）` : "";
+  }
+  if (badge) {
+    if (cfg?.configured) {
+      const lastStr = cfg.last_sync_at ? ` · 上次同步 ${cfg.last_sync_at.replace("T", " ")}` : "";
+      badge.textContent = `已配置${lastStr}`;
+      badge.style.color = "#1e7e34";
+    } else {
+      badge.textContent = "未配置";
+      badge.style.color = "#78716a";
+    }
+  }
+  if (pushBar) {
+    pushBar.classList.toggle("hidden", !state.scraperEnabled || !state.cloudSyncConfigured);
+  }
+  if (pushHint && cfg?.configured) {
+    const last = cfg.last_sync_at ? `（上次同步：${cfg.last_sync_at.replace("T", " ")}）` : "";
+    pushHint.textContent = `已绑定云端：${cfg.server_url}${last}`;
+  }
+}
+
+async function loadCloudSyncConfig() {
+  if (!state.scraperEnabled) return;
+  try {
+    const cfg = await api("/api/cloud-sync/config");
+    applyCloudSyncConfigUI(cfg);
+  } catch {}
+}
+
+async function saveCloudSyncConfig() {
+  const server_url = (document.getElementById("cloudServerUrl")?.value || "").trim();
+  const api_token = (document.getElementById("cloudApiToken")?.value || "").trim();
+  try {
+    const payload = { server_url };
+    if (api_token) payload.api_token = api_token;
+    const cfg = await api("/api/cloud-sync/config", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    });
+    const tokInput = document.getElementById("cloudApiToken");
+    if (tokInput) tokInput.value = "";
+    applyCloudSyncConfigUI(cfg);
+    showCloudSyncStatus("云端推送配置已保存到本地 data/auth/cloud_sync.json。", "success");
+  } catch (err) {
+    showCloudSyncStatus(`保存失败：${err.message}`, "error");
+  }
+}
+
+async function testCloudSyncConfig() {
+  const server_url = (document.getElementById("cloudServerUrl")?.value || "").trim();
+  const api_token = (document.getElementById("cloudApiToken")?.value || "").trim();
+  showCloudSyncStatus("正在测试连接 Cloudflare Worker...", "info");
+  try {
+    const payload = {};
+    if (server_url) payload.server_url = server_url;
+    if (api_token) payload.api_token = api_token;
+    const res = await api("/api/cloud-sync/test", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    });
+    showCloudSyncStatus(`连接成功！目标站点：${res.server_url}（鉴权身份：${res.username}）`, "success");
+  } catch (err) {
+    showCloudSyncStatus(`连接失败：${err.message}`, "error");
+  }
+}
+
+async function triggerCloudPush(force = false) {
+  if (!state.cloudSyncConfigured) {
+    switchAdminTab("security");
+    showCloudSyncStatus("请先填写并保存 Cloudflare Worker 网站地址与 API Token。", "error");
+    return;
+  }
+  if (force && !confirm("确定强制全量覆盖推送所有封面、作品、合集与评论到云端吗？")) return;
+  const btns = [
+    document.getElementById("topbarCloudPushBtn"),
+    document.getElementById("cloudPushBtn"),
+    document.getElementById("cloudForcePushBtn"),
+  ].filter(Boolean);
+  btns.forEach((b) => { b.disabled = true; });
+  const topBtn = document.getElementById("topbarCloudPushBtn");
+  const origTopText = topBtn ? topBtn.textContent : "";
+  if (topBtn) topBtn.textContent = "推送同步中...";
+  showCloudSyncStatus(force ? "正在全量推送到 Cloudflare Worker..." : "正在增量推送到 Cloudflare Worker...", "info");
+  showImportStatus("正在同步本地数据与 WebP 封面到 Cloudflare Worker，请稍候...", "info");
+  try {
+    const res = await api("/api/cloud-sync/push", {
+      method: "POST",
+      body: JSON.stringify({ force: Boolean(force), workers: 4 }),
+    });
+    const r = res.result || {};
+    const summary = `同步成功！封面上传 ${r.covers_uploaded || 0}（跳过 ${r.covers_skipped || 0}），作品 ${r.works_synced || 0}，文章/合集 ${r.articles_synced || 0}，评论 ${r.comments_synced || 0}。`;
+    applyCloudSyncConfigUI(res.config);
+    showCloudSyncStatus(summary, "success");
+    showImportStatus(summary, "success");
+  } catch (err) {
+    showCloudSyncStatus(`同步失败：${err.message}`, "error");
+    showImportStatus(`同步失败：${err.message}`, "error");
+  } finally {
+    btns.forEach((b) => { b.disabled = false; });
+    if (topBtn) topBtn.textContent = origTopText || "一键推送云端";
+  }
+}
+
+/* ---------- 云端模式：读者自注册邮箱配置 & 读者列表 ---------- */
+function toggleEmailProviderFields() {
+  const provider = document.getElementById("emailProvider")?.value || "none";
+  const whGroup = document.getElementById("emailWebhookGroup");
+  if (whGroup) whGroup.classList.toggle("hidden", provider !== "webhook");
+}
+
+function showEmailConfigStatus(msg, type = "info") {
+  const el = document.getElementById("emailConfigStatus");
+  if (!el) return;
+  el.textContent = msg;
+  el.className = `status-banner ${type}`;
+  el.classList.remove("hidden");
+}
+
+function applyEmailConfigUI(cfg) {
+  const badge = document.getElementById("emailConfigBadge");
+  const regEl = document.getElementById("emailRegEnabled");
+  const provEl = document.getElementById("emailProvider");
+  const keyHint = document.getElementById("emailApiKeyHint");
+  const fromEmailEl = document.getElementById("emailFromEmail");
+  const fromNameEl = document.getElementById("emailFromName");
+  const whEl = document.getElementById("emailWebhookUrl");
+  if (regEl) regEl.checked = cfg.registration_enabled !== false;
+  if (provEl) provEl.value = cfg.provider || "none";
+  if (keyHint) keyHint.textContent = cfg.has_api_key ? `（已保存：${cfg.api_key_preview}）` : "";
+  if (fromEmailEl) fromEmailEl.value = cfg.from_email || "";
+  if (fromNameEl) fromNameEl.value = cfg.from_name || "";
+  if (whEl) whEl.value = cfg.webhook_url || "";
+  if (badge) {
+    badge.textContent = cfg.configured ? `已配置（${cfg.provider}）` : "未配置";
+    badge.style.color = cfg.configured ? "#1e7e34" : "#78716a";
+  }
+  toggleEmailProviderFields();
+}
+
+async function loadCloudEmailConfig() {
+  if (state.scraperEnabled) return;
+  try {
+    const cfg = await api("/api/admin/email-config");
+    applyEmailConfigUI(cfg);
+  } catch {}
+}
+
+async function saveEmailConfig() {
+  const provider = document.getElementById("emailProvider")?.value || "none";
+  const api_key = (document.getElementById("emailApiKey")?.value || "").trim();
+  const payload = {
+    provider,
+    from_email: (document.getElementById("emailFromEmail")?.value || "").trim(),
+    from_name: (document.getElementById("emailFromName")?.value || "").trim(),
+    webhook_url: (document.getElementById("emailWebhookUrl")?.value || "").trim(),
+    registration_enabled: Boolean(document.getElementById("emailRegEnabled")?.checked),
+  };
+  if (api_key) payload.api_key = api_key;
+  try {
+    const cfg = await api("/api/admin/email-config", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    });
+    const keyEl = document.getElementById("emailApiKey");
+    if (keyEl) keyEl.value = "";
+    applyEmailConfigUI(cfg);
+    showEmailConfigStatus("发信配置已保存。", "success");
+  } catch (err) {
+    showEmailConfigStatus(`保存失败：${err.message}`, "error");
+  }
+}
+
+async function sendTestEmailConfig() {
+  const to = (document.getElementById("emailTestRecipient")?.value || "").trim();
+  if (!to) return alert("请输入收件邮箱");
+  const btn = document.getElementById("emailTestBtn");
+  btn.disabled = true;
+  btn.textContent = "发送中...";
+  try {
+    await api("/api/admin/email-config/test", {
+      method: "POST",
+      body: JSON.stringify({ to }),
+    });
+    showEmailConfigStatus(`测试邮件已发送至 ${to}，请查收！`, "success");
+  } catch (err) {
+    showEmailConfigStatus(`发送失败：${err.message}`, "error");
+  } finally {
+    btn.disabled = false;
+    btn.textContent = "发送测试邮件";
+  }
+}
+
+async function loadCloudReaders() {
+  if (state.scraperEnabled) return;
+  const container = document.getElementById("cloudReadersList");
+  if (!container) return;
+  try {
+    const data = await api("/api/admin/readers");
+    const readers = data.readers || [];
+    if (!readers.length) {
+      container.innerHTML = `<p class="muted">暂无已注册的阅读账户。</p>`;
+      return;
+    }
+    container.innerHTML = readers
+      .map(
+        (u) => `
+      <div class="work-row">
+        <div class="work-info">
+          <div class="work-title">${escapeHtml(u.nickname || u.email)}</div>
+          <div class="work-sub">${escapeHtml(u.email)} · 已读 ${u.article_count || 0} 册 · 注册于 ${escapeHtml((u.created_at || "").slice(0, 10))}</div>
+        </div>
+        <div class="row-actions">
+          <button class="btn btn-danger btn-sm" onclick="deleteCloudReader(${u.id})">删除</button>
+        </div>
+      </div>`
+      )
+      .join("");
+  } catch (err) {
+    container.innerHTML = `<p class="muted">加载失败：${escapeHtml(err.message)}</p>`;
+  }
+}
+
+async function deleteCloudReader(userId) {
+  if (!confirm("确定删除该阅读账户及其云端阅读记录吗？")) return;
+  await api(`/api/admin/readers/${userId}`, { method: "DELETE" });
+  await loadCloudReaders();
+}

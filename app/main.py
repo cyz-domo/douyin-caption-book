@@ -1,5 +1,6 @@
 """FastAPI application entrypoint with separated public reader and protected admin routes."""
 
+import asyncio
 import hashlib
 import json
 import re
@@ -12,7 +13,7 @@ from fastapi.responses import FileResponse, PlainTextResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from app import db, parser, scraper, security
+from app import cloud_sync, db, parser, scraper, security
 from app.config import COOKIE_SECURE, MEDIA_DIR, STATIC_DIR
 
 
@@ -486,9 +487,99 @@ def backstage_index() -> FileResponse:
     return FileResponse(STATIC_DIR / "admin.html")
 
 
+class CloudSyncConfigRequest(BaseModel):
+    server_url: str = Field(..., max_length=300)
+    api_token: str | None = Field(default=None, max_length=300)
+    clear_token: bool = False
+
+
+class CloudSyncTestRequest(BaseModel):
+    server_url: str | None = Field(default=None, max_length=300)
+    api_token: str | None = Field(default=None, max_length=300)
+
+
+class CloudSyncPushRequest(BaseModel):
+    force: bool = False
+    workers: int = Field(default=4, ge=1, le=16)
+
+
+@app.get("/api/reader/session")
+def api_reader_session() -> dict[str, Any]:
+    return {
+        "authenticated": False,
+        "registration_enabled": False,
+        "email_configured": False,
+        "user": None,
+    }
+
+
 @app.get("/api/admin/session")
 def api_admin_session(username: str = Depends(security.require_admin)) -> dict[str, Any]:
     return {"authenticated": True, "username": username, "scraper_enabled": True}
+
+
+@app.get("/api/cloud-sync/config")
+def api_cloud_sync_get_config(_admin: str = Depends(security.require_admin)) -> dict[str, Any]:
+    return cloud_sync.get_public_cloud_sync_config()
+
+
+@app.post("/api/cloud-sync/config")
+def api_cloud_sync_save_config(
+    req: CloudSyncConfigRequest,
+    _admin: str = Depends(security.require_admin),
+) -> dict[str, Any]:
+    try:
+        return cloud_sync.save_cloud_sync_config(
+            req.server_url,
+            api_token=req.api_token,
+            clear_token=req.clear_token,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@app.post("/api/cloud-sync/test")
+async def api_cloud_sync_test(
+    req: CloudSyncTestRequest | None = None,
+    _admin: str = Depends(security.require_admin),
+) -> dict[str, Any]:
+    opts = req or CloudSyncTestRequest()
+    try:
+        return await asyncio.to_thread(
+            cloud_sync.test_cloud_sync_connection,
+            opts.server_url,
+            opts.api_token,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+
+
+@app.post("/api/cloud-sync/push")
+async def api_cloud_sync_push(
+    req: CloudSyncPushRequest | None = None,
+    _admin: str = Depends(security.require_admin),
+) -> dict[str, Any]:
+    opts = req or CloudSyncPushRequest()
+    try:
+        result = await asyncio.to_thread(
+            cloud_sync.sync_to_cloud,
+            None,
+            None,
+            opts.force,
+            opts.workers,
+            True,
+        )
+        return {
+            "ok": True,
+            "result": result,
+            "config": cloud_sync.get_public_cloud_sync_config(),
+        }
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
 
 
 @app.post("/api/admin/login")
