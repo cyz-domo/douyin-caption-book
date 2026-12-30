@@ -377,7 +377,7 @@ body.theme-dark .btn-outline, body.theme-dark .input, body.theme-dark .textarea,
   .brand-sub { display: none; }
   .nav-tabs { width: 100%; overflow-x: auto; padding-bottom: 2px; }
   .nav-btn { white-space: nowrap; padding: 6px 12px; font-size: 0.86rem; }
-  .topbar-right { width: 100%; justify-content: space-between; }
+  .topbar-right { width: 100%; justify-content: flex-start; flex-wrap: wrap; gap: 8px; }
 
   .container { margin: 16px auto 48px; padding: 0 12px; }
   .section-head { flex-direction: column; align-items: stretch; gap: 12px; }

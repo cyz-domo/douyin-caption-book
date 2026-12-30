@@ -128,6 +128,11 @@
       <path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7Z" />
       <circle cx="12" cy="12" r="3" />
     </symbol>
+    <symbol id="ic-key" viewBox="0 0 24 24">
+      <circle cx="7.5" cy="15.5" r="5.5" />
+      <path d="m21 2-9.6 9.6" />
+      <path d="m15.5 7.5 3 3L22 7l-3-3" />
+    </symbol>
   </svg>
 
   <div id="readProgress" class="read-progress" aria-hidden="true"></div>
@@ -136,7 +141,7 @@
     <div class="topbar-inner">
       <!-- Library mode left -->
       <div id="navLibraryLeft" class="topbar-group topbar-left">
-        <button class="brand-btn" type="button" onclick="backToLibrary()" aria-label="抖音简介书首页">
+        <button class="brand-btn" type="button" onclick="backToLibrary()" title="抖音简介书" aria-label="抖音简介书首页">
           <svg class="ic" aria-hidden="true"><use href="#ic-book" /></svg>
           <span class="brand-name">抖音简介书</span>
         </button>
@@ -253,6 +258,10 @@
       <svg class="ic ic-sm" aria-hidden="true"><use href="#ic-clock" /></svg>
       <span>阅读记录</span>
     </button>
+    <button class="pop-item" type="button" onclick="openReaderPasswordDialog()">
+      <svg class="ic ic-sm" aria-hidden="true"><use href="#ic-key" /></svg>
+      <span>修改密码</span>
+    </button>
     <button class="pop-item" type="button" onclick="logoutReader()">
       <svg class="ic ic-sm" aria-hidden="true"><use href="#ic-x" /></svg>
       <span>退出登录</span>
@@ -361,6 +370,39 @@
     </div>
     <p class="dialog-sub">已绑定当前阅读账户，跨设备自动同步进度。</p>
     <div id="readerHistoryList" class="history-list"></div>
+  </dialog>
+
+  <!-- Reader Change Password Dialog -->
+  <dialog id="readerPasswordDialog" class="reader-dialog" closedby="any" aria-labelledby="readerPasswordTitle">
+    <div class="dialog-head">
+      <h1 id="readerPasswordTitle" class="dialog-title">修改登录密码</h1>
+      <button class="icon-btn icon-btn-sm" type="button" onclick="closeReaderPasswordDialog()" aria-label="关闭">
+        <svg class="ic" aria-hidden="true"><use href="#ic-x" /></svg>
+      </button>
+    </div>
+    <p class="dialog-sub">修改当前阅读账户的登录密码，新密码至少 6 位。</p>
+    <div id="readerPwdMsg" class="dialog-msg hidden" role="status" aria-live="polite"></div>
+    <form id="readerPasswordForm" class="auth-form" onsubmit="submitReaderChangePassword(event)">
+      <div class="form-field">
+        <label for="readerOldPassword">原密码</label>
+        <div class="pwd-wrap">
+          <input id="readerOldPassword" name="current-password" type="password" autocomplete="current-password" enterkeyhint="next" placeholder="请输入原密码" required />
+          <button class="icon-btn icon-btn-sm pwd-toggle" type="button" onclick="togglePasswordVisibility('readerOldPassword')" aria-label="显示或隐藏密码" title="显示或隐藏密码">
+            <svg class="ic ic-sm" aria-hidden="true"><use href="#ic-eye" /></svg>
+          </button>
+        </div>
+      </div>
+      <div class="form-field">
+        <label for="readerNewPassword">新密码（至少 6 位）</label>
+        <div class="pwd-wrap">
+          <input id="readerNewPassword" name="new-password" type="password" autocomplete="new-password" minlength="6" maxlength="128" enterkeyhint="done" placeholder="请输入新密码" required />
+          <button class="icon-btn icon-btn-sm pwd-toggle" type="button" onclick="togglePasswordVisibility('readerNewPassword')" aria-label="显示或隐藏密码" title="显示或隐藏密码">
+            <svg class="ic ic-sm" aria-hidden="true"><use href="#ic-eye" /></svg>
+          </button>
+        </div>
+      </div>
+      <button id="readerPwdSubmitBtn" class="dialog-submit-btn" type="submit">确认修改密码</button>
+    </form>
   </dialog>
 
   <!-- First-visit Reading Settings Guide -->

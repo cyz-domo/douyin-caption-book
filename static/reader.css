@@ -360,6 +360,10 @@ body.has-guide .topbar {
   anchor-name: --anchor-export;
 }
 
+#readerAccountBtn {
+  anchor-name: --anchor-reader;
+}
+
 /* Compact Expandable Search Box */
 .search-box {
   position: relative;
@@ -429,6 +433,7 @@ body.has-guide .topbar {
 /* Native Popovers */
 .tool-popover {
   width: 260px;
+  max-width: calc(100vw - 24px);
   padding: 14px;
   border-radius: 14px;
   border: 1px solid var(--line);
@@ -456,6 +461,10 @@ body.has-guide .topbar {
 
   #exportPopover {
     position-anchor: --anchor-export;
+  }
+
+  #readerMenuPopover {
+    position-anchor: --anchor-reader;
   }
 }
 
@@ -2080,12 +2089,41 @@ body.is-scrolled .back-to-top {
 
 @media (max-width: 720px) {
   .topbar-inner {
-    padding: 0 12px;
+    padding: 0 10px;
     gap: 6px;
   }
 
+  .topbar-group {
+    gap: 4px;
+  }
+
+  .topbar-left {
+    flex: 0 1 auto;
+  }
+
+  .topbar-right {
+    flex: 1;
+    justify-content: flex-end;
+    min-width: 0;
+  }
+
+  #navLibraryRight {
+    flex: 1;
+    justify-content: flex-end;
+    min-width: 0;
+  }
+
+  .brand-btn {
+    width: 36px;
+    height: 36px;
+    padding: 0;
+    justify-content: center;
+    gap: 0;
+    flex-shrink: 0;
+  }
+
   .brand-name {
-    font-size: 0.96rem;
+    display: none;
   }
 
   .reader-nav-title {
@@ -2093,12 +2131,26 @@ body.is-scrolled .back-to-top {
   }
 
   .search-box {
-    width: 124px;
+    flex: 1 1 0;
+    width: auto;
+    min-width: 0;
+    max-width: 220px;
+    padding: 0 8px 0 10px;
   }
 
   .search-box:focus-within,
   .search-box.has-value {
-    width: 158px;
+    width: auto;
+    max-width: 260px;
+  }
+
+  .search-input {
+    font-size: 16px;
+  }
+
+  .collection-actions {
+    width: 100%;
+    justify-content: space-between;
   }
 
   .container {
@@ -2589,8 +2641,50 @@ dialog.reader-dialog::backdrop {
   color: var(--muted);
 }
 
+.reader-account-signed {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
 @media (max-width: 640px) {
+  dialog.reader-dialog {
+    padding: 18px 16px;
+  }
+
+  .form-field input {
+    font-size: 16px;
+  }
+
   .reader-account-label {
-    max-width: 56px;
+    max-width: 64px;
+  }
+}
+
+@media (max-width: 520px) {
+  .icon-btn {
+    width: 34px;
+    height: 34px;
+  }
+
+  .reader-account-btn {
+    width: 34px;
+    height: 34px;
+    padding: 0;
+    justify-content: center;
+  }
+
+  .reader-account-btn span {
+    display: none;
+  }
+}
+
+@media (max-width: 360px) {
+  .code-row {
+    flex-wrap: wrap;
+  }
+
+  .code-send-btn {
+    width: 100%;
   }
 }

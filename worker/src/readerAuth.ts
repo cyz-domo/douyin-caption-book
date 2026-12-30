@@ -645,3 +645,46 @@ export async function deleteAdminReader(
 	]);
 	return true;
 }
+
+export async function changeReaderPassword(
+	env: Env,
+	userId: number,
+	input: { old_password?: string; new_password?: string },
+): Promise<void> {
+	const oldPassword = String(input.old_password || "");
+	const newPassword = String(input.new_password || "");
+	if (!oldPassword) {
+		throw { status: 400, detail: "请输入原密码" } satisfies ReaderHttpError;
+	}
+	if (newPassword.length < 6 || newPassword.length > 128) {
+		throw {
+			status: 400,
+			detail: "新密码长度需在 6 到 128 位之间",
+		} satisfies ReaderHttpError;
+	}
+
+	const row = await env.DB.prepare(
+		"SELECT id, salt, password_hash FROM reader_users WHERE id = ?",
+	)
+		.bind(userId)
+		.first<{ id: number; salt: string; password_hash: string }>();
+	if (!row) {
+		throw { status: 404, detail: "账户不存在" } satisfies ReaderHttpError;
+	}
+
+	const ok = timingSafeEqualStr(
+		await pbkdf2Hex(oldPassword, row.salt),
+		row.password_hash,
+	);
+	if (!ok) {
+		throw { status: 400, detail: "原密码错误" } satisfies ReaderHttpError;
+	}
+
+	const salt = randomHex(16);
+	const passwordHash = await pbkdf2Hex(newPassword, salt);
+	await env.DB.prepare(
+		"UPDATE reader_users SET salt = ?, password_hash = ?, updated_at = ? WHERE id = ?",
+	)
+		.bind(salt, passwordHash, nowIso(), row.id)
+		.run();
+}

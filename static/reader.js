@@ -1779,3 +1779,60 @@ async function deleteHistoryItem(articleId) {
     renderContinueBar();
   } catch (_) {}
 }
+
+function setReaderPwdMsg(msg, type = "error") {
+  const el = document.getElementById("readerPwdMsg");
+  if (!el) return;
+  if (!msg) {
+    el.classList.add("hidden");
+    el.textContent = "";
+    return;
+  }
+  el.textContent = msg;
+  el.className = `dialog-msg dialog-msg-${type}`;
+  el.classList.remove("hidden");
+}
+
+function openReaderPasswordDialog() {
+  closeAllPopovers();
+  if (!state.readerSession.authenticated) {
+    openReaderAuthDialog("login");
+    return;
+  }
+  document.getElementById("readerOldPassword").value = "";
+  document.getElementById("readerNewPassword").value = "";
+  setReaderPwdMsg("");
+  const dialog = document.getElementById("readerPasswordDialog");
+  if (dialog && !dialog.open) dialog.showModal();
+}
+
+function closeReaderPasswordDialog() {
+  const dialog = document.getElementById("readerPasswordDialog");
+  if (dialog && dialog.open) dialog.close();
+}
+
+async function submitReaderChangePassword(e) {
+  e.preventDefault();
+  const btn = document.getElementById("readerPwdSubmitBtn");
+  btn.disabled = true;
+  setReaderPwdMsg("");
+  try {
+    await readerApi("/api/reader/change-password", {
+      method: "POST",
+      body: JSON.stringify({
+        old_password: document.getElementById("readerOldPassword").value,
+        new_password: document.getElementById("readerNewPassword").value,
+      }),
+    });
+    document.getElementById("readerOldPassword").value = "";
+    document.getElementById("readerNewPassword").value = "";
+    setReaderPwdMsg("密码已修改成功！", "success");
+    setTimeout(() => {
+      closeReaderPasswordDialog();
+    }, 900);
+  } catch (err) {
+    setReaderPwdMsg(err.message, "error");
+  } finally {
+    btn.disabled = false;
+  }
+}

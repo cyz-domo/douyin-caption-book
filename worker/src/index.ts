@@ -726,10 +726,31 @@ export default {
 					});
 				}
 
-				// Protected reader progress routes (require dybook_reader_session)
+				// Protected reader routes (require dybook_reader_session)
 				const readerUser = await readerAuth.getReaderFromRequest(request, env);
 				if (!readerUser) {
 					return jsonError("请先登录阅读账户", 401);
+				}
+
+				if (path === "/api/reader/change-password" && method === "POST") {
+					const body = await readJsonBody<{
+						old_password?: string;
+						new_password?: string;
+					}>(request);
+					try {
+						await readerAuth.changeReaderPassword(
+							env,
+							readerUser.id,
+							body || {},
+						);
+						return jsonNoStore({ updated: true });
+					} catch (err) {
+						const e = err as { status?: number; detail?: string };
+						return jsonError(
+							e.detail || "密码修改失败",
+							typeof e.status === "number" ? e.status : 400,
+						);
+					}
 				}
 
 				if (path === "/api/reader/progress" && method === "GET") {
