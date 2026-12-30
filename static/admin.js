@@ -1325,7 +1325,49 @@ async function triggerCloudPush(force = false) {
 function toggleEmailProviderFields() {
   const provider = document.getElementById("emailProvider")?.value || "none";
   const whGroup = document.getElementById("emailWebhookGroup");
+  const apiKeyGroup = document.getElementById("emailApiKeyGroup");
+  const smtpGroup = document.getElementById("emailSmtpGroup");
+  const hintEl = document.getElementById("emailProviderHint");
   if (whGroup) whGroup.classList.toggle("hidden", provider !== "webhook");
+  if (apiKeyGroup) apiKeyGroup.classList.toggle("hidden", provider === "none" || provider === "smtp");
+  if (smtpGroup) smtpGroup.classList.toggle("hidden", provider !== "smtp");
+  if (hintEl) {
+    if (provider === "brevo") {
+      hintEl.textContent = "在 Brevo 后台 SMTP & API → API Keys 创建（通常以 xkeysib- 开头），免费额度 300 封/天。";
+      hintEl.classList.remove("hidden");
+    } else if (provider === "resend") {
+      hintEl.textContent = "在 Resend 后台 API Keys 创建（通常以 re_ 开头），免费额度 3000 封/月。";
+      hintEl.classList.remove("hidden");
+    } else if (provider === "smtp") {
+      hintEl.textContent = "在 Brevo 后台 SMTP & API → SMTP 获取 Login 与 SMTP Key（以 xsmtpsib- 开头），同样享 300 封/天免费额度。";
+      hintEl.classList.remove("hidden");
+    } else {
+      hintEl.textContent = "";
+      hintEl.classList.add("hidden");
+    }
+  }
+}
+
+function applyBrevoSmtpPreset() {
+  const hostEl = document.getElementById("emailSmtpHost");
+  const portEl = document.getElementById("emailSmtpPort");
+  const secEl = document.getElementById("emailSmtpSecurity");
+  if (hostEl) hostEl.value = "smtp-relay.brevo.com";
+  if (portEl) portEl.value = "587";
+  if (secEl) secEl.value = "starttls";
+  showEmailConfigStatus("已填入 Brevo SMTP 默认参数（smtp-relay.brevo.com:587 STARTTLS），请填写 SMTP 登录名、SMTP Key 和已验证的发件邮箱。", "info");
+}
+
+function onSmtpSecurityChange() {
+  const secEl = document.getElementById("emailSmtpSecurity");
+  const portEl = document.getElementById("emailSmtpPort");
+  if (!secEl || !portEl) return;
+  const cur = String(portEl.value || "").trim();
+  if (secEl.value === "tls" && (!cur || cur === "587")) {
+    portEl.value = "465";
+  } else if (secEl.value === "starttls" && (!cur || cur === "465")) {
+    portEl.value = "587";
+  }
 }
 
 function showEmailConfigStatus(msg, type = "info") {
@@ -1344,15 +1386,34 @@ function applyEmailConfigUI(cfg) {
   const fromEmailEl = document.getElementById("emailFromEmail");
   const fromNameEl = document.getElementById("emailFromName");
   const whEl = document.getElementById("emailWebhookUrl");
+  const smtpHostEl = document.getElementById("emailSmtpHost");
+  const smtpPortEl = document.getElementById("emailSmtpPort");
+  const smtpSecEl = document.getElementById("emailSmtpSecurity");
+  const smtpUserEl = document.getElementById("emailSmtpUser");
+  const smtpPassHint = document.getElementById("emailSmtpPassHint");
   if (regEl) regEl.checked = cfg.registration_enabled !== false;
   if (provEl) provEl.value = cfg.provider || "none";
   if (keyHint) keyHint.textContent = cfg.has_api_key ? `（已保存：${cfg.api_key_preview}）` : "";
   if (fromEmailEl) fromEmailEl.value = cfg.from_email || "";
   if (fromNameEl) fromNameEl.value = cfg.from_name || "";
   if (whEl) whEl.value = cfg.webhook_url || "";
+  if (smtpHostEl) smtpHostEl.value = cfg.smtp_host || "";
+  if (smtpPortEl) smtpPortEl.value = String(cfg.smtp_port || 587);
+  if (smtpSecEl) smtpSecEl.value = cfg.smtp_security === "tls" ? "tls" : "starttls";
+  if (smtpUserEl) smtpUserEl.value = cfg.smtp_user || "";
+  if (smtpPassHint) smtpPassHint.textContent = cfg.has_smtp_pass ? `（已保存：${cfg.smtp_pass_preview}）` : "";
   if (badge) {
-    badge.textContent = cfg.configured ? `已配置（${cfg.provider}）` : "未配置";
-    badge.style.color = cfg.configured ? "#1e7e34" : "#78716a";
+    if (cfg.configured) {
+      const detail =
+        cfg.provider === "smtp"
+          ? `SMTP · ${cfg.smtp_host}:${cfg.smtp_port}`
+          : cfg.provider;
+      badge.textContent = `已配置（${detail}）`;
+      badge.style.color = "#1e7e34";
+    } else {
+      badge.textContent = "未配置";
+      badge.style.color = "#78716a";
+    }
   }
   toggleEmailProviderFields();
 }
@@ -1368,14 +1429,20 @@ async function loadCloudEmailConfig() {
 async function saveEmailConfig() {
   const provider = document.getElementById("emailProvider")?.value || "none";
   const api_key = (document.getElementById("emailApiKey")?.value || "").trim();
+  const smtp_pass = (document.getElementById("emailSmtpPass")?.value || "").trim();
   const payload = {
     provider,
     from_email: (document.getElementById("emailFromEmail")?.value || "").trim(),
     from_name: (document.getElementById("emailFromName")?.value || "").trim(),
     webhook_url: (document.getElementById("emailWebhookUrl")?.value || "").trim(),
+    smtp_host: (document.getElementById("emailSmtpHost")?.value || "").trim(),
+    smtp_port: parseInt(document.getElementById("emailSmtpPort")?.value || "587", 10),
+    smtp_security: document.getElementById("emailSmtpSecurity")?.value || "starttls",
+    smtp_user: (document.getElementById("emailSmtpUser")?.value || "").trim(),
     registration_enabled: Boolean(document.getElementById("emailRegEnabled")?.checked),
   };
   if (api_key) payload.api_key = api_key;
+  if (smtp_pass) payload.smtp_pass = smtp_pass;
   try {
     const cfg = await api("/api/admin/email-config", {
       method: "POST",
@@ -1383,6 +1450,8 @@ async function saveEmailConfig() {
     });
     const keyEl = document.getElementById("emailApiKey");
     if (keyEl) keyEl.value = "";
+    const passEl = document.getElementById("emailSmtpPass");
+    if (passEl) passEl.value = "";
     applyEmailConfigUI(cfg);
     showEmailConfigStatus("发信配置已保存。", "success");
   } catch (err) {

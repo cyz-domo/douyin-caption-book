@@ -1088,6 +1088,12 @@ export default {
 								from_email?: string;
 								from_name?: string;
 								webhook_url?: string;
+								smtp_host?: string;
+								smtp_port?: number | string;
+								smtp_security?: string;
+								smtp_user?: string;
+								smtp_pass?: string;
+								clear_smtp_pass?: boolean;
 								registration_enabled?: boolean;
 							}>(request);
 							if (!body) return jsonError("无效的请求体", 400);

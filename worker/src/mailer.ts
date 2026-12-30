@@ -1,6 +1,12 @@
 import { getSetting, setSetting } from "./auth.ts";
+import {
+	sendSmtpEmail,
+	validateSmtpHost,
+	validateSmtpPort,
+	type SmtpSecurity,
+} from "./smtp.ts";
 
-export type EmailProvider = "none" | "resend" | "brevo" | "webhook";
+export type EmailProvider = "none" | "resend" | "brevo" | "smtp" | "webhook";
 
 export interface EmailConfig {
 	provider: EmailProvider;
@@ -8,6 +14,11 @@ export interface EmailConfig {
 	from_email: string;
 	from_name: string;
 	webhook_url: string;
+	smtp_host: string;
+	smtp_port: number;
+	smtp_security: SmtpSecurity;
+	smtp_user: string;
+	smtp_pass: string;
 	registration_enabled: boolean;
 }
 
@@ -18,6 +29,12 @@ export interface EmailConfigSummary {
 	from_email: string;
 	from_name: string;
 	webhook_url: string;
+	smtp_host: string;
+	smtp_port: number;
+	smtp_security: SmtpSecurity;
+	smtp_user: string;
+	has_smtp_pass: boolean;
+	smtp_pass_preview: string;
 	registration_enabled: boolean;
 	configured: boolean;
 }
@@ -30,6 +47,11 @@ const DEFAULT_EMAIL_CONFIG: EmailConfig = {
 	from_email: "",
 	from_name: "抖音简介书",
 	webhook_url: "",
+	smtp_host: "",
+	smtp_port: 587,
+	smtp_security: "starttls",
+	smtp_user: "",
+	smtp_pass: "",
 	registration_enabled: true,
 };
 
@@ -50,8 +72,19 @@ function escapeHtml(text: string): string {
 }
 
 function normalizeProvider(raw: unknown): EmailProvider {
-	if (raw === "resend" || raw === "brevo" || raw === "webhook") return raw;
+	if (
+		raw === "resend" ||
+		raw === "brevo" ||
+		raw === "smtp" ||
+		raw === "webhook"
+	) {
+		return raw;
+	}
 	return "none";
+}
+
+function normalizeSmtpSecurity(raw: unknown): SmtpSecurity {
+	return raw === "tls" ? "tls" : "starttls";
 }
 
 export async function getEmailConfig(db: D1Database): Promise<EmailConfig> {
@@ -59,6 +92,7 @@ export async function getEmailConfig(db: D1Database): Promise<EmailConfig> {
 	if (!raw) return { ...DEFAULT_EMAIL_CONFIG };
 	try {
 		const parsed = JSON.parse(raw) as Partial<EmailConfig>;
+		const parsedPort = Number(parsed.smtp_port);
 		return {
 			provider: normalizeProvider(parsed.provider),
 			api_key: typeof parsed.api_key === "string" ? parsed.api_key.trim() : "",
@@ -70,6 +104,17 @@ export async function getEmailConfig(db: D1Database): Promise<EmailConfig> {
 					: DEFAULT_EMAIL_CONFIG.from_name,
 			webhook_url:
 				typeof parsed.webhook_url === "string" ? parsed.webhook_url.trim() : "",
+			smtp_host:
+				typeof parsed.smtp_host === "string" ? parsed.smtp_host.trim() : "",
+			smtp_port:
+				Number.isInteger(parsedPort) && parsedPort >= 1 && parsedPort <= 65535
+					? parsedPort
+					: DEFAULT_EMAIL_CONFIG.smtp_port,
+			smtp_security: normalizeSmtpSecurity(parsed.smtp_security),
+			smtp_user:
+				typeof parsed.smtp_user === "string" ? parsed.smtp_user.trim() : "",
+			smtp_pass:
+				typeof parsed.smtp_pass === "string" ? parsed.smtp_pass : "",
 			registration_enabled: parsed.registration_enabled !== false,
 		};
 	} catch {
@@ -80,6 +125,16 @@ export async function getEmailConfig(db: D1Database): Promise<EmailConfig> {
 export function isEmailConfigured(cfg: EmailConfig): boolean {
 	if (cfg.provider === "resend" || cfg.provider === "brevo") {
 		return Boolean(cfg.api_key && cfg.from_email);
+	}
+	if (cfg.provider === "smtp") {
+		return Boolean(
+			cfg.smtp_host &&
+				cfg.smtp_port &&
+				cfg.smtp_port !== 25 &&
+				cfg.smtp_user &&
+				cfg.smtp_pass &&
+				cfg.from_email,
+		);
 	}
 	if (cfg.provider === "webhook") {
 		return Boolean(cfg.webhook_url && /^https?:\/\//i.test(cfg.webhook_url));
@@ -98,6 +153,12 @@ export async function getPublicEmailConfigSummary(
 		from_email: cfg.from_email,
 		from_name: cfg.from_name,
 		webhook_url: cfg.webhook_url,
+		smtp_host: cfg.smtp_host,
+		smtp_port: cfg.smtp_port,
+		smtp_security: cfg.smtp_security,
+		smtp_user: cfg.smtp_user,
+		has_smtp_pass: Boolean(cfg.smtp_pass),
+		smtp_pass_preview: maskSecret(cfg.smtp_pass),
 		registration_enabled: cfg.registration_enabled,
 		configured: isEmailConfigured(cfg),
 	};
@@ -112,6 +173,12 @@ export async function saveEmailConfig(
 		from_email?: string;
 		from_name?: string;
 		webhook_url?: string;
+		smtp_host?: string;
+		smtp_port?: number | string;
+		smtp_security?: unknown;
+		smtp_user?: string;
+		smtp_pass?: string;
+		clear_smtp_pass?: boolean;
 		registration_enabled?: boolean;
 	},
 ): Promise<EmailConfigSummary> {
@@ -121,6 +188,12 @@ export async function saveEmailConfig(
 		: typeof input.api_key === "string" && input.api_key.trim()
 			? input.api_key.trim()
 			: current.api_key;
+	const nextSmtpPass = input.clear_smtp_pass
+		? ""
+		: typeof input.smtp_pass === "string" && input.smtp_pass.trim()
+			? input.smtp_pass.trim()
+			: current.smtp_pass;
+
 	const next: EmailConfig = {
 		provider:
 			input.provider !== undefined
@@ -139,6 +212,23 @@ export async function saveEmailConfig(
 			typeof input.webhook_url === "string"
 				? input.webhook_url.trim()
 				: current.webhook_url,
+		smtp_host:
+			typeof input.smtp_host === "string"
+				? input.smtp_host.trim()
+				: current.smtp_host,
+		smtp_port:
+			input.smtp_port !== undefined && String(input.smtp_port).trim() !== ""
+				? Number(input.smtp_port)
+				: current.smtp_port,
+		smtp_security:
+			input.smtp_security !== undefined
+				? normalizeSmtpSecurity(input.smtp_security)
+				: current.smtp_security,
+		smtp_user:
+			typeof input.smtp_user === "string"
+				? input.smtp_user.trim()
+				: current.smtp_user,
+		smtp_pass: nextSmtpPass,
 		registration_enabled:
 			typeof input.registration_enabled === "boolean"
 				? input.registration_enabled
@@ -147,6 +237,12 @@ export async function saveEmailConfig(
 
 	if (next.webhook_url && !/^https?:\/\//i.test(next.webhook_url)) {
 		throw new Error("Webhook URL 必须以 http:// 或 https:// 开头");
+	}
+	if (next.provider === "smtp") {
+		if (next.smtp_host) {
+			next.smtp_host = validateSmtpHost(next.smtp_host);
+		}
+		next.smtp_port = validateSmtpPort(next.smtp_port);
 	}
 	await setSetting(db, EMAIL_CONFIG_KEY, JSON.stringify(next));
 	return getPublicEmailConfigSummary(db);
@@ -211,6 +307,23 @@ export async function sendEmail(
 			const detail = await res.text().catch(() => "");
 			throw new Error(`Brevo 发信失败 (${res.status}): ${detail.slice(0, 240)}`);
 		}
+		return;
+	}
+
+	if (cfg.provider === "smtp") {
+		await sendSmtpEmail({
+			host: cfg.smtp_host,
+			port: cfg.smtp_port,
+			security: cfg.smtp_security,
+			username: cfg.smtp_user,
+			password: cfg.smtp_pass,
+			fromEmail: cfg.from_email,
+			fromName,
+			toEmail: payload.to,
+			subject: payload.subject,
+			text: payload.text,
+			html: payload.html,
+		});
 		return;
 	}
 

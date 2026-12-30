@@ -216,7 +216,7 @@
           <!-- 云端模式：读者自注册与邮箱验证发信配置 -->
           <div id="cloudEmailConfigCard" class="panel-card hidden">
             <h2>读者自注册与邮箱验证</h2>
-            <p class="muted">CF 免费版原生 Email Sending 仅支持已验证收件人；此处可配置免费第三方 HTTP 邮件服务（推荐 <strong>Resend</strong> 每月 3000 封免费或 <strong>Brevo</strong> 每日 300 封免费）向任意读者发送注册验证码。</p>
+            <p class="muted">CF 免费版原生 Email Sending 仅支持已验证收件人；推荐使用 <strong>Brevo</strong>（免费 <strong>300 封/天</strong>，支持 HTTP API 与 SMTP 中继）或 <strong>Resend</strong>（3000 封/月免费）向任意读者发送验证码。</p>
             <p class="muted">发信状态：<strong id="emailConfigBadge">未配置</strong></p>
             <div class="options-row">
               <label class="checkbox-label"><input type="checkbox" id="emailRegEnabled" checked /> 开放前台读者自注册</label>
@@ -224,12 +224,41 @@
             <label class="field-label" for="emailProvider">发信服务商</label>
             <select id="emailProvider" class="select" style="width:100%;" onchange="toggleEmailProviderFields()">
               <option value="none">未启用（暂停发送验证码）</option>
-              <option value="resend">Resend API（推荐）</option>
-              <option value="brevo">Brevo API</option>
+              <option value="brevo">Brevo HTTP API（推荐 · 300 封/天免费）</option>
+              <option value="smtp">SMTP 中继（支持 Brevo 300 封/天 / QQ / 163 / Gmail）</option>
+              <option value="resend">Resend API（3000 封/月免费）</option>
               <option value="webhook">自定义 Webhook</option>
             </select>
-            <label class="field-label" for="emailApiKey">API Key <span id="emailApiKeyHint" class="muted"></span></label>
-            <input id="emailApiKey" class="input" type="password" placeholder="粘贴服务商 API Key（留空保持已保存）" />
+            <p id="emailProviderHint" class="muted hidden" style="margin:6px 0 0;font-size:0.82rem;"></p>
+            <div id="emailApiKeyGroup">
+              <label class="field-label" for="emailApiKey">API Key <span id="emailApiKeyHint" class="muted"></span></label>
+              <input id="emailApiKey" class="input" type="password" placeholder="粘贴服务商 API Key（留空保持已保存）" />
+            </div>
+            <div id="emailSmtpGroup" class="hidden">
+              <div class="options-row" style="margin-top:10px;">
+                <button type="button" class="btn btn-outline btn-sm" onclick="applyBrevoSmtpPreset()">填入 Brevo SMTP 默认参数 (587 STARTTLS)</button>
+              </div>
+              <label class="field-label" for="emailSmtpHost">SMTP 服务器地址</label>
+              <input id="emailSmtpHost" class="input" type="text" placeholder="smtp-relay.brevo.com" />
+              <div class="options-row" style="gap:10px;align-items:flex-end;">
+                <div style="flex:1;min-width:110px;">
+                  <label class="field-label" for="emailSmtpPort">端口</label>
+                  <input id="emailSmtpPort" class="input" type="number" min="1" max="65535" value="587" placeholder="587" />
+                </div>
+                <div style="flex:2;min-width:180px;">
+                  <label class="field-label" for="emailSmtpSecurity">加密方式</label>
+                  <select id="emailSmtpSecurity" class="select" style="width:100%;" onchange="onSmtpSecurityChange()">
+                    <option value="starttls">STARTTLS（推荐，587 端口）</option>
+                    <option value="tls">SSL/TLS 隐式加密（465 端口）</option>
+                  </select>
+                </div>
+              </div>
+              <label class="field-label" for="emailSmtpUser">SMTP 登录用户名</label>
+              <input id="emailSmtpUser" class="input" type="text" placeholder="Brevo 登录名（如 xxx@smtp-brevo.com）或发件邮箱" autocomplete="off" />
+              <label class="field-label" for="emailSmtpPass">SMTP 密钥 / 授权码 <span id="emailSmtpPassHint" class="muted"></span></label>
+              <input id="emailSmtpPass" class="input" type="password" placeholder="粘贴 SMTP 密钥 / 授权码（留空保持已保存）" autocomplete="new-password" />
+              <p class="muted" style="margin:6px 0 0;font-size:0.82rem;">说明：CF Workers 仅支持 587 (STARTTLS) / 465 (SSL/TLS) 端口，不支持 25 端口。</p>
+            </div>
             <label class="field-label" for="emailFromEmail">发件人邮箱</label>
             <input id="emailFromEmail" class="input" type="email" placeholder="noreply@你的域名" />
             <label class="field-label" for="emailFromName">发件人名称</label>
@@ -258,7 +287,7 @@
             </div>
             <label class="field-label" for="secEmailDailyPerEmail">单邮箱每日验证码上限</label>
             <input id="secEmailDailyPerEmail" class="input" type="number" min="1" max="50" value="5" />
-            <label class="field-label" for="secEmailDailyGlobal">全站每日验证码总上限（防刷熔断）</label>
+            <label class="field-label" for="secEmailDailyGlobal">全站每日验证码总上限（防刷熔断；Brevo 免费版 300 封/天，建议设 80–250 留出余量）</label>
             <input id="secEmailDailyGlobal" class="input" type="number" min="1" max="1000" value="80" />
             <div class="options-row" style="margin-top:12px;">
               <button class="btn btn-primary btn-sm" onclick="saveCloudSecurityConfig()">保存安全策略</button>
