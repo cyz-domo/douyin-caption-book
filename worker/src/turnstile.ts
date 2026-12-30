@@ -45,7 +45,7 @@ export async function getSecurityConfig(db: D1Database): Promise<SecurityConfig>
 				parsed.email_daily_limit_global,
 				DEFAULT_SECURITY_CONFIG.email_daily_limit_global,
 				1,
-				1000,
+				5000,
 			),
 		};
 	} catch {
@@ -75,7 +75,7 @@ export async function saveSecurityConfig(
 				: current.email_daily_limit_per_email,
 		email_daily_limit_global:
 			input.email_daily_limit_global !== undefined
-				? clampInt(input.email_daily_limit_global, current.email_daily_limit_global, 1, 1000)
+				? clampInt(input.email_daily_limit_global, current.email_daily_limit_global, 1, 5000)
 				: current.email_daily_limit_global,
 	};
 

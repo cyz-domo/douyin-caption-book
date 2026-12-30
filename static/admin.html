@@ -225,7 +225,7 @@
             <select id="emailProvider" class="select" style="width:100%;" onchange="toggleEmailProviderFields()">
               <option value="none">未启用（暂停发送验证码）</option>
               <option value="brevo">Brevo HTTP API（推荐 · 300 封/天免费）</option>
-              <option value="smtp">SMTP 中继（支持 Brevo 300 封/天 / QQ / 163 / Gmail）</option>
+              <option value="smtp">多通道 SMTP 轮询（阿里云 / Brevo / QQ / 163 等）</option>
               <option value="resend">Resend API（3000 封/月免费）</option>
               <option value="webhook">自定义 Webhook</option>
             </select>
@@ -234,30 +234,73 @@
               <label class="field-label" for="emailApiKey">API Key <span id="emailApiKeyHint" class="muted"></span></label>
               <input id="emailApiKey" class="input" type="password" placeholder="粘贴服务商 API Key（留空保持已保存）" />
             </div>
-            <div id="emailSmtpGroup" class="hidden">
-              <div class="options-row" style="margin-top:10px;">
-                <button type="button" class="btn btn-outline btn-sm" onclick="applyBrevoSmtpPreset()">填入 Brevo SMTP 默认参数 (587 STARTTLS)</button>
-              </div>
-              <label class="field-label" for="emailSmtpHost">SMTP 服务器地址</label>
-              <input id="emailSmtpHost" class="input" type="text" placeholder="smtp-relay.brevo.com" />
-              <div class="options-row" style="gap:10px;align-items:flex-end;">
-                <div style="flex:1;min-width:110px;">
-                  <label class="field-label" for="emailSmtpPort">端口</label>
-                  <input id="emailSmtpPort" class="input" type="number" min="1" max="65535" value="587" placeholder="587" />
-                </div>
-                <div style="flex:2;min-width:180px;">
-                  <label class="field-label" for="emailSmtpSecurity">加密方式</label>
-                  <select id="emailSmtpSecurity" class="select" style="width:100%;" onchange="onSmtpSecurityChange()">
-                    <option value="starttls">STARTTLS（推荐，587 端口）</option>
-                    <option value="tls">SSL/TLS 隐式加密（465 端口）</option>
-                  </select>
+            <div id="emailSmtpGroup" class="hidden" style="margin-top:10px;padding:12px;border:1px solid var(--line,#e6dfd5);border-radius:10px;background:rgba(0,0,0,0.015);">
+              <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;">
+                <p id="smtpPoolSummary" class="muted" style="margin:0;font-size:0.84rem;">暂无 SMTP 通道</p>
+                <div class="options-row" style="margin:0;gap:6px;">
+                  <button type="button" class="btn btn-outline btn-sm" onclick="batchToggleSmtpAccounts(true)">全部启用</button>
+                  <button type="button" class="btn btn-outline btn-sm" onclick="batchToggleSmtpAccounts(false)">全部停用</button>
+                  <button type="button" class="btn btn-secondary btn-sm" onclick="openSmtpEditor(null)">+ 新增 SMTP 通道</button>
                 </div>
               </div>
-              <label class="field-label" for="emailSmtpUser">SMTP 登录用户名</label>
-              <input id="emailSmtpUser" class="input" type="text" placeholder="Brevo 登录名（如 xxx@smtp-brevo.com）或发件邮箱" autocomplete="off" />
-              <label class="field-label" for="emailSmtpPass">SMTP 密钥 / 授权码 <span id="emailSmtpPassHint" class="muted"></span></label>
-              <input id="emailSmtpPass" class="input" type="password" placeholder="粘贴 SMTP 密钥 / 授权码（留空保持已保存）" autocomplete="new-password" />
-              <p class="muted" style="margin:6px 0 0;font-size:0.82rem;">说明：CF Workers 仅支持 587 (STARTTLS) / 465 (SSL/TLS) 端口，不支持 25 端口。</p>
+              <div id="smtpAccountsList" class="works-list" style="margin-top:10px;gap:8px;"></div>
+              <div id="smtpAccountEditor" class="hidden" style="margin-top:12px;padding:12px;border:1px dashed var(--line,#d8cfc3);border-radius:10px;background:var(--surface,#fff);">
+                <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-bottom:8px;">
+                  <strong id="smtpEditorTitle" style="font-size:0.9rem;">新增 SMTP 通道</strong>
+                  <div class="options-row" style="margin:0;gap:6px;">
+                    <button type="button" class="btn btn-outline btn-sm" onclick="applySmtpPreset('aliyun')">阿里云 (465 SSL)</button>
+                    <button type="button" class="btn btn-outline btn-sm" onclick="applySmtpPreset('brevo')">Brevo (587 STARTTLS)</button>
+                    <button type="button" class="btn btn-outline btn-sm" onclick="applySmtpPreset('qq')">QQ 邮箱 (465 SSL)</button>
+                  </div>
+                </div>
+                <div class="options-row" style="margin-bottom:6px;">
+                  <label class="checkbox-label"><input type="checkbox" id="smtpEditEnabled" checked /> 启用此通道参与轮询</label>
+                </div>
+                <div class="options-row" style="gap:10px;align-items:flex-end;">
+                  <div style="flex:2;min-width:160px;">
+                    <label class="field-label" for="smtpEditLabel">通道备注名</label>
+                    <input id="smtpEditLabel" class="input" type="text" placeholder="例如：阿里云 1 号 / Brevo 备用" />
+                  </div>
+                  <div style="flex:1;min-width:130px;">
+                    <label class="field-label" for="smtpEditDailyLimit">日额度上限 (0=不限)</label>
+                    <input id="smtpEditDailyLimit" class="input" type="number" min="0" max="100000" value="0" />
+                  </div>
+                </div>
+                <label class="field-label" for="smtpEditHost">SMTP 服务器地址</label>
+                <input id="smtpEditHost" class="input" type="text" placeholder="smtpdm.aliyun.com 或 smtp-relay.brevo.com" />
+                <div class="options-row" style="gap:10px;align-items:flex-end;">
+                  <div style="flex:1;min-width:110px;">
+                    <label class="field-label" for="smtpEditPort">端口</label>
+                    <input id="smtpEditPort" class="input" type="number" min="1" max="65535" value="465" placeholder="465" />
+                  </div>
+                  <div style="flex:2;min-width:180px;">
+                    <label class="field-label" for="smtpEditSecurity">加密方式</label>
+                    <select id="smtpEditSecurity" class="select" style="width:100%;" onchange="onSmtpSecurityChange()">
+                      <option value="tls">SSL/TLS 隐式加密（465 端口）</option>
+                      <option value="starttls">STARTTLS（587 端口）</option>
+                    </select>
+                  </div>
+                </div>
+                <label class="field-label" for="smtpEditUser">SMTP 登录用户名</label>
+                <input id="smtpEditUser" class="input" type="text" placeholder="发信账号 / Login" autocomplete="off" />
+                <label class="field-label" for="smtpEditPass">SMTP 密码 / 密钥 / 授权码 <span id="smtpEditPassHint" class="muted"></span></label>
+                <input id="smtpEditPass" class="input" type="password" placeholder="粘贴 SMTP 密码或密钥（编辑时留空保持已保存）" autocomplete="new-password" />
+                <div class="options-row" style="gap:10px;align-items:flex-end;">
+                  <div style="flex:1;min-width:170px;">
+                    <label class="field-label" for="smtpEditFromEmail">发件人邮箱（留空用下方默认）</label>
+                    <input id="smtpEditFromEmail" class="input" type="email" placeholder="noreply@你的域名" />
+                  </div>
+                  <div style="flex:1;min-width:140px;">
+                    <label class="field-label" for="smtpEditFromName">发件人名称（可选）</label>
+                    <input id="smtpEditFromName" class="input" type="text" placeholder="留空用下方默认" />
+                  </div>
+                </div>
+                <div class="options-row" style="margin-top:10px;">
+                  <button type="button" class="btn btn-primary btn-sm" onclick="saveSmtpEditorItem()">保存通道</button>
+                  <button type="button" class="btn btn-outline btn-sm" onclick="closeSmtpEditor()">取消</button>
+                </div>
+              </div>
+              <p class="muted" style="margin:8px 0 0;font-size:0.8rem;">说明：按启用顺序轮询发信，某通道报错或今日达上限时自动切换下一个；CF Workers 支持 465 (SSL/TLS) / 587 (STARTTLS)，不支持 25 端口。</p>
             </div>
             <label class="field-label" for="emailFromEmail">发件人邮箱</label>
             <input id="emailFromEmail" class="input" type="email" placeholder="noreply@你的域名" />
@@ -287,8 +330,8 @@
             </div>
             <label class="field-label" for="secEmailDailyPerEmail">单邮箱每日验证码上限</label>
             <input id="secEmailDailyPerEmail" class="input" type="number" min="1" max="50" value="5" />
-            <label class="field-label" for="secEmailDailyGlobal">全站每日验证码总上限（防刷熔断；Brevo 免费版 300 封/天，建议设 80–250 留出余量）</label>
-            <input id="secEmailDailyGlobal" class="input" type="number" min="1" max="1000" value="80" />
+            <label class="field-label" for="secEmailDailyGlobal">全站每日验证码总上限（防刷熔断；多 SMTP 通道轮询时可按总免费额度调高，最高 5000）</label>
+            <input id="secEmailDailyGlobal" class="input" type="number" min="1" max="5000" value="80" />
             <div class="options-row" style="margin-top:12px;">
               <button class="btn btn-primary btn-sm" onclick="saveCloudSecurityConfig()">保存安全策略</button>
             </div>

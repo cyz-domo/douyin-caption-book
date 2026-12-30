@@ -293,7 +293,8 @@ export async function sendVerificationCode(
 		} satisfies ReaderHttpError;
 	}
 
-	const resetMsg = "如果该邮箱已注册，验证码已发送至邮箱，10 分钟内有效。";
+	const resetMsg =
+		"如果该邮箱已注册，验证码已发送至邮箱，10 分钟内有效。若未收到，请检查「垃圾箱 / 垃圾邮件」文件夹。";
 	if (purpose === "reset_password" && !existingUser) {
 		return {
 			sent: true,
@@ -313,7 +314,7 @@ export async function sendVerificationCode(
 	const rowId = Number(insertRes.meta.last_row_id);
 
 	try {
-		await sendVerificationEmail(cfg, email, code, purpose);
+		await sendVerificationEmail(env.DB, cfg, email, code, purpose);
 	} catch (err) {
 		await env.DB.prepare("DELETE FROM email_verifications WHERE id = ?")
 			.bind(rowId)
@@ -330,7 +331,7 @@ export async function sendVerificationCode(
 		message:
 			purpose === "reset_password"
 				? resetMsg
-				: "验证码已发送至邮箱，10 分钟内有效（如未收到请检查垃圾邮件箱）。",
+				: "验证码已发送至邮箱，10 分钟内有效。若未收到，请检查「垃圾箱 / 垃圾邮件」文件夹。",
 	};
 }
 

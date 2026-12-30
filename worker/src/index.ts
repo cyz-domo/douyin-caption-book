@@ -1094,6 +1094,7 @@ export default {
 								smtp_user?: string;
 								smtp_pass?: string;
 								clear_smtp_pass?: boolean;
+								smtp_accounts?: mailer.SmtpAccountInput[];
 								registration_enabled?: boolean;
 							}>(request);
 							if (!body) return jsonError("无效的请求体", 400);
@@ -1109,15 +1110,23 @@ export default {
 					}
 
 					if (path === "/api/admin/email-config/test" && method === "POST") {
-						const body = await readJsonBody<{ to?: string }>(request);
+						const body = await readJsonBody<{
+							to?: string;
+							smtp_account_id?: string;
+						}>(request);
 						const to = readerAuth.normalizeEmail(body?.to);
 						if (!readerAuth.isValidEmail(to)) {
 							return jsonError("请输入有效的测试收件邮箱", 400);
 						}
 						const cfg = await mailer.getEmailConfig(env.DB);
 						try {
-							await mailer.sendTestEmail(cfg, to);
-							return jsonNoStore({ sent: true, to });
+							const res = await mailer.sendTestEmail(
+								env.DB,
+								cfg,
+								to,
+								body?.smtp_account_id,
+							);
+							return jsonNoStore({ sent: true, to, via: res.via });
 						} catch (err) {
 							return jsonError(
 								err instanceof Error ? err.message : "测试邮件发送失败",

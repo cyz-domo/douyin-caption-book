@@ -1682,7 +1682,7 @@ async function sendReaderCode(purpose) {
       body: JSON.stringify({ email, purpose, turnstile_token: tsToken }),
     });
     setReaderAuthMsg(
-      res.message || "验证码已发送至邮箱，10 分钟内有效（如未收到请检查垃圾邮件箱）。",
+      res.message || "验证码已发送至邮箱，10 分钟内有效。若未收到，请检查「垃圾箱 / 垃圾邮件」文件夹。",
       "success"
     );
     startSendCodeCooldown(purpose, btnId, 60);
