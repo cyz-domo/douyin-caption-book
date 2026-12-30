@@ -30,7 +30,7 @@ export default defineConfig({
 			ADMIN_PASSWORD: bindings.secret(),
 			APP_SECRET_KEY: bindings.secret(),
 			TURNSTILE_SECRET: bindings.secret(),
-			TURNSTILE_HOSTNAMES: bindings.text("douyin-caption-book.cyz13.workers.dev"),
+			TURNSTILE_HOSTNAMES: bindings.text("douyin-caption-book.cyz13.workers.dev,dybook.6143443.xyz"),
 		},
 	},
 });
