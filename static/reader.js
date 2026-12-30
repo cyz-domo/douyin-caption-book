@@ -683,11 +683,7 @@ function renderArticles() {
       <div class="empty-state">
         <svg class="ic ic-lg" aria-hidden="true"><use href="#ic-book" /></svg>
         <p>${q ? "未找到匹配的书目" : "书架暂时空着"}</p>
-        ${
-          q
-            ? `<button class="empty-link" type="button" onclick="clearSearch()">清除检索</button>`
-            : `<a class="empty-link" href="/admin"><svg class="ic ic-sm" aria-hidden="true"><use href="#ic-settings" /></svg><span>前往后台导入</span></a>`
-        }
+        ${q ? `<button class="empty-link" type="button" onclick="clearSearch()">清除检索</button>` : ""}
       </div>`;
     return;
   }
