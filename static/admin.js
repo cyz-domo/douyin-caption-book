@@ -11,6 +11,10 @@ const state = {
   selectedAddWorkIds: new Set(),
   scraperEnabled: true,
   cloudSyncConfigured: false,
+  authConfig: { turnstile_enabled: false, turnstile_sitekey: "" },
+  turnstileWidgetId: null,
+  turnstileToken: "",
+  turnstileScriptPromise: null,
 };
 
 async function api(url, options = {}) {
@@ -32,6 +36,91 @@ async function api(url, options = {}) {
 function showLoginGate() {
   document.getElementById("loginGate").classList.remove("hidden");
   document.getElementById("adminShell").classList.add("hidden");
+  loadAdminAuthConfig();
+}
+
+function ensureAdminTurnstileScript() {
+  if (window.turnstile && typeof window.turnstile.render === "function") {
+    return Promise.resolve();
+  }
+  if (state.turnstileScriptPromise) return state.turnstileScriptPromise;
+  state.turnstileScriptPromise = new Promise((resolve, reject) => {
+    const script = document.createElement("script");
+    script.src = "https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit";
+    script.async = true;
+    script.defer = true;
+    script.onload = () => resolve();
+    script.onerror = () => {
+      state.turnstileScriptPromise = null;
+      reject(new Error("人机验证组件加载失败"));
+    };
+    document.head.appendChild(script);
+  });
+  return state.turnstileScriptPromise;
+}
+
+async function renderAdminTurnstile() {
+  const el = document.getElementById("adminLoginTurnstile");
+  if (!el) return;
+  const enabled = Boolean(
+    state.authConfig.turnstile_enabled && state.authConfig.turnstile_sitekey
+  );
+  if (!enabled) {
+    el.classList.add("hidden");
+    return;
+  }
+  el.classList.remove("hidden");
+  try {
+    await ensureAdminTurnstileScript();
+  } catch (err) {
+    const errEl = document.getElementById("loginError");
+    if (errEl) {
+      errEl.textContent = err.message || "人机验证组件加载失败";
+      errEl.classList.remove("hidden");
+    }
+    return;
+  }
+  if (!window.turnstile || typeof window.turnstile.render !== "function") return;
+  if (state.turnstileWidgetId !== null) {
+    if (!state.turnstileToken) {
+      try { window.turnstile.reset(state.turnstileWidgetId); } catch (_) {}
+    }
+    return;
+  }
+  state.turnstileWidgetId = window.turnstile.render(el, {
+    sitekey: state.authConfig.turnstile_sitekey,
+    action: "admin_login",
+    language: "zh-cn",
+    callback: (token) => {
+      state.turnstileToken = token || "";
+    },
+    "expired-callback": () => {
+      state.turnstileToken = "";
+    },
+    "error-callback": () => {
+      state.turnstileToken = "";
+    },
+  });
+}
+
+function resetAdminTurnstile() {
+  state.turnstileToken = "";
+  if (state.turnstileWidgetId !== null && window.turnstile && typeof window.turnstile.reset === "function") {
+    try { window.turnstile.reset(state.turnstileWidgetId); } catch (_) {}
+  }
+}
+
+async function loadAdminAuthConfig() {
+  try {
+    const res = await fetch("/api/admin/auth-config");
+    if (!res.ok) return;
+    const data = await res.json().catch(() => ({}));
+    state.authConfig = {
+      turnstile_enabled: Boolean(data.turnstile_enabled),
+      turnstile_sitekey: String(data.turnstile_sitekey || ""),
+    };
+    await renderAdminTurnstile();
+  } catch (_) {}
 }
 
 function applyCapabilities() {
@@ -47,6 +136,7 @@ function applyCapabilities() {
   const localCloudSyncCard = document.getElementById("localCloudSyncCard");
   const localCloudPushBar = document.getElementById("localCloudPushBar");
   const cloudEmailConfigCard = document.getElementById("cloudEmailConfigCard");
+  const cloudSecurityCard = document.getElementById("cloudSecurityCard");
   const cloudReadersCard = document.getElementById("cloudReadersCard");
 
   if (localImportGrid) localImportGrid.classList.toggle("hidden", !localEnabled);
@@ -59,6 +149,7 @@ function applyCapabilities() {
   if (localCloudSyncCard) localCloudSyncCard.classList.toggle("hidden", !localEnabled);
   if (localCloudPushBar) localCloudPushBar.classList.toggle("hidden", !localEnabled || !state.cloudSyncConfigured);
   if (cloudEmailConfigCard) cloudEmailConfigCard.classList.toggle("hidden", localEnabled);
+  if (cloudSecurityCard) cloudSecurityCard.classList.toggle("hidden", localEnabled);
   if (cloudReadersCard) cloudReadersCard.classList.toggle("hidden", localEnabled);
   if (!localEnabled && cloudSyncCmd) {
     cloudSyncCmd.textContent = `python cli.py sync --server ${window.location.origin} --token <你的API_TOKEN>`;
@@ -74,6 +165,7 @@ function showAdminShell() {
     loadCloudSyncConfig();
   } else {
     loadCloudEmailConfig();
+    loadCloudSecurityConfig();
     loadCloudReaders();
     const activeTab = document.querySelector(".tab-panel.active");
     if (activeTab && activeTab.id === "tab-import") {
@@ -97,11 +189,25 @@ async function submitAdminLogin() {
   const username = document.getElementById("loginUsername").value.trim();
   const password = document.getElementById("loginPassword").value;
   const errEl = document.getElementById("loginError");
+  const submitBtn = document.getElementById("loginSubmitBtn");
   errEl.classList.add("hidden");
+  const tsEnabled = Boolean(
+    state.authConfig.turnstile_enabled && state.authConfig.turnstile_sitekey
+  );
+  if (tsEnabled && !state.turnstileToken) {
+    errEl.textContent = "请先完成人机验证";
+    errEl.classList.remove("hidden");
+    return;
+  }
+  if (submitBtn) submitBtn.disabled = true;
   try {
     await api("/api/admin/login", {
       method: "POST",
-      body: JSON.stringify({ username, password }),
+      body: JSON.stringify({
+        username,
+        password,
+        turnstile_token: state.turnstileToken,
+      }),
     });
     document.getElementById("loginPassword").value = "";
     const sess = await api("/api/admin/session").catch(() => ({ scraper_enabled: true }));
@@ -110,6 +216,9 @@ async function submitAdminLogin() {
   } catch (err) {
     errEl.textContent = err.message;
     errEl.classList.remove("hidden");
+  } finally {
+    if (submitBtn) submitBtn.disabled = false;
+    if (tsEnabled) resetAdminTurnstile();
   }
 }
 
@@ -136,6 +245,7 @@ function switchAdminTab(tab) {
       loadCloudSyncConfig();
     } else {
       loadCloudEmailConfig();
+      loadCloudSecurityConfig();
       loadCloudReaders();
     }
     refreshApiTokenStatus();
@@ -1069,7 +1179,7 @@ async function changeAdminPassword() {
     });
     document.getElementById("oldPwd").value = "";
     document.getElementById("newPwd").value = "";
-    statusEl.textContent = "管理员密码已更新！";
+    statusEl.textContent = "管理员密码已更新，其他设备会话已失效！";
     statusEl.className = "status-banner success";
     statusEl.classList.remove("hidden");
   } catch (err) {
@@ -1334,4 +1444,62 @@ async function deleteCloudReader(userId) {
   if (!confirm("确定删除该阅读账户及其云端阅读记录吗？")) return;
   await api(`/api/admin/readers/${userId}`, { method: "DELETE" });
   await loadCloudReaders();
+}
+
+/* ---------- 云端模式：人机验证与防刷策略 ---------- */
+function showCloudSecStatus(msg, type = "info") {
+  const el = document.getElementById("cloudSecStatus");
+  if (!el) return;
+  el.textContent = msg;
+  el.className = `status-banner ${type}`;
+  el.classList.remove("hidden");
+}
+
+function applyCloudSecurityConfigUI(cfg) {
+  const badge = document.getElementById("secTurnstileBadge");
+  const enabledEl = document.getElementById("secTurnstileEnabled");
+  const perEmailEl = document.getElementById("secEmailDailyPerEmail");
+  const globalEl = document.getElementById("secEmailDailyGlobal");
+  if (enabledEl) enabledEl.checked = cfg.turnstile_enabled !== false;
+  if (perEmailEl) perEmailEl.value = String(cfg.email_daily_limit_per_email ?? 5);
+  if (globalEl) globalEl.value = String(cfg.email_daily_limit_global ?? 80);
+  if (badge) {
+    const active = Boolean(cfg.turnstile_enabled && cfg.turnstile_sitekey && cfg.turnstile_secret_configured);
+    if (active) {
+      badge.textContent = "已启用";
+      badge.style.color = "#1e7e34";
+    } else if (!cfg.turnstile_enabled) {
+      badge.textContent = "已关闭";
+      badge.style.color = "#78716a";
+    } else {
+      badge.textContent = "未就绪（缺少 Secret 或 Sitekey）";
+      badge.style.color = "#c0392b";
+    }
+  }
+}
+
+async function loadCloudSecurityConfig() {
+  if (state.scraperEnabled) return;
+  try {
+    const cfg = await api("/api/admin/security-config");
+    applyCloudSecurityConfigUI(cfg);
+  } catch {}
+}
+
+async function saveCloudSecurityConfig() {
+  const payload = {
+    turnstile_enabled: Boolean(document.getElementById("secTurnstileEnabled")?.checked),
+    email_daily_limit_per_email: parseInt(document.getElementById("secEmailDailyPerEmail")?.value || "5", 10),
+    email_daily_limit_global: parseInt(document.getElementById("secEmailDailyGlobal")?.value || "80", 10),
+  };
+  try {
+    const cfg = await api("/api/admin/security-config", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    });
+    applyCloudSecurityConfigUI(cfg);
+    showCloudSecStatus("安全策略已保存并立即生效。", "success");
+  } catch (err) {
+    showCloudSecStatus(`保存失败：${err.message}`, "error");
+  }
 }

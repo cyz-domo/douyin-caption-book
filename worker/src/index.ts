@@ -3,6 +3,7 @@ import * as db from "./db.ts";
 import * as mailer from "./mailer.ts";
 import * as parser from "./parser.ts";
 import * as readerAuth from "./readerAuth.ts";
+import * as turnstile from "./turnstile.ts";
 import type {
 	ArticleDTO,
 	ArticleSummaryDTO,
@@ -14,7 +15,7 @@ const SAFE_FILENAME_RE = /^[A-Za-z0-9_.-]+$/;
 const SAFE_CID_RE = /^[A-Za-z0-9_-]{1,64}$/;
 const MAX_COVER_UPLOAD_BYTES = 10 * 1024 * 1024;
 const CSP_HEADER =
-	"default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline';";
+	"default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline' https://challenges.cloudflare.com; frame-src https://challenges.cloudflare.com; connect-src 'self' https://challenges.cloudflare.com;";
 
 function applySecurityHeaders(response: Response, forceNoStore = false): Response {
 	const headers = new Headers(response.headers);
@@ -618,22 +619,36 @@ export default {
 			if (path.startsWith("/api/reader/")) {
 				const isHttps = url.protocol === "https:";
 				if (path === "/api/reader/session" && method === "GET") {
-					const [cfg, user] = await Promise.all([
+					const [cfg, user, secInfo] = await Promise.all([
 						mailer.getEmailConfig(env.DB),
 						readerAuth.getReaderFromRequest(request, env),
+						turnstile.getPublicSecurityInfo(env),
 					]);
 					return jsonNoStore({
 						authenticated: Boolean(user),
 						registration_enabled: cfg.registration_enabled,
 						email_configured: mailer.isEmailConfigured(cfg),
+						turnstile_enabled: secInfo.turnstile_enabled,
+						turnstile_sitekey: secInfo.turnstile_sitekey,
 						user,
 					});
 				}
 
+				if (method !== "GET" && method !== "HEAD" && method !== "OPTIONS") {
+					const csrfPublic = auth.verifyCsrfOrigin(request, {
+						requireSameOrigin: false,
+					});
+					if (!csrfPublic.ok) {
+						return jsonError(csrfPublic.detail || "跨站请求已被拒绝", 403);
+					}
+				}
+
 				if (path === "/api/reader/send-code" && method === "POST") {
-					const body = await readJsonBody<{ email?: string; purpose?: string }>(
-						request,
-					);
+					const body = await readJsonBody<{
+						email?: string;
+						purpose?: string;
+						turnstile_token?: string;
+					}>(request);
 					const purpose =
 						body?.purpose === "reset_password" ? "reset_password" : "register";
 					try {
@@ -642,6 +657,7 @@ export default {
 							body?.email || "",
 							purpose,
 							auth.getClientIp(request),
+							body?.turnstile_token,
 						);
 						return jsonNoStore(res);
 					} catch (err) {
@@ -661,10 +677,18 @@ export default {
 						nickname?: string;
 					}>(request);
 					try {
-						const user = await readerAuth.registerReader(env, body || {});
-						const token = await readerAuth.createReaderSessionToken(env, user);
+						const res = await readerAuth.registerReader(
+							env,
+							body || {},
+							auth.getClientIp(request),
+						);
+						const token = await readerAuth.createReaderSessionToken(
+							env,
+							res.user,
+							res.tokenVersion,
+						);
 						return jsonNoStore(
-							{ authenticated: true, user },
+							{ authenticated: true, user: res.user },
 							200,
 							{ "Set-Cookie": readerAuth.buildReaderCookieHeader(token, isHttps) },
 						);
@@ -678,18 +702,24 @@ export default {
 				}
 
 				if (path === "/api/reader/login" && method === "POST") {
-					const body = await readJsonBody<{ email?: string; password?: string }>(
-						request,
-					);
+					const body = await readJsonBody<{
+						email?: string;
+						password?: string;
+						turnstile_token?: string;
+					}>(request);
 					try {
-						const user = await readerAuth.loginReader(
+						const res = await readerAuth.loginReader(
 							env,
 							body || {},
 							auth.getClientIp(request),
 						);
-						const token = await readerAuth.createReaderSessionToken(env, user);
+						const token = await readerAuth.createReaderSessionToken(
+							env,
+							res.user,
+							res.tokenVersion,
+						);
 						return jsonNoStore(
-							{ authenticated: true, user },
+							{ authenticated: true, user: res.user },
 							200,
 							{ "Set-Cookie": readerAuth.buildReaderCookieHeader(token, isHttps) },
 						);
@@ -709,7 +739,11 @@ export default {
 						new_password?: string;
 					}>(request);
 					try {
-						await readerAuth.resetReaderPassword(env, body || {});
+						await readerAuth.resetReaderPassword(
+							env,
+							body || {},
+							auth.getClientIp(request),
+						);
 						return jsonNoStore({ reset: true });
 					} catch (err) {
 						const e = err as { status?: number; detail?: string };
@@ -726,10 +760,19 @@ export default {
 					});
 				}
 
-				// Protected reader routes (require dybook_reader_session)
+				// Protected reader routes (require dybook_reader_session + strict same-origin CSRF on mutations)
 				const readerUser = await readerAuth.getReaderFromRequest(request, env);
 				if (!readerUser) {
 					return jsonError("请先登录阅读账户", 401);
+				}
+
+				if (method !== "GET" && method !== "HEAD" && method !== "OPTIONS") {
+					const csrfStrict = auth.verifyCsrfOrigin(request, {
+						requireSameOrigin: true,
+					});
+					if (!csrfStrict.ok) {
+						return jsonError(csrfStrict.detail || "跨站请求已被拒绝", 403);
+					}
 				}
 
 				if (path === "/api/reader/change-password" && method === "POST") {
@@ -738,12 +781,27 @@ export default {
 						new_password?: string;
 					}>(request);
 					try {
-						await readerAuth.changeReaderPassword(
+						const res = await readerAuth.changeReaderPassword(
 							env,
 							readerUser.id,
 							body || {},
+							auth.getClientIp(request),
 						);
-						return jsonNoStore({ updated: true });
+						const freshToken = await readerAuth.createReaderSessionToken(
+							env,
+							res.user,
+							res.tokenVersion,
+						);
+						return jsonNoStore(
+							{ updated: true },
+							200,
+							{
+								"Set-Cookie": readerAuth.buildReaderCookieHeader(
+									freshToken,
+									isHttps,
+								),
+							},
+						);
 					} catch (err) {
 						const e = err as { status?: number; detail?: string };
 						return jsonError(
@@ -811,55 +869,91 @@ export default {
 			}
 
 			// ---------- Public Admin Auth Endpoints ----------
+			if (path === "/api/admin/auth-config" && method === "GET") {
+				return jsonNoStore(await turnstile.getPublicSecurityInfo(env));
+			}
+
 			if (path === "/api/admin/login" && method === "POST") {
-				const body = await readJsonBody<{ username?: string; password?: string }>(
-					request,
-				);
+				const csrf = auth.verifyCsrfOrigin(request, {
+					requireSameOrigin: false,
+				});
+				if (!csrf.ok) {
+					return jsonError(csrf.detail || "跨站请求已被拒绝", 403);
+				}
+				const body = await readJsonBody<{
+					username?: string;
+					password?: string;
+					turnstile_token?: string;
+				}>(request);
 				if (!body?.username || !body?.password) {
 					return jsonError("请输入用户名和密码", 400);
 				}
 				const clientIp = auth.getClientIp(request);
-				const limit = await auth.checkRateLimit(env, clientIp);
+				const ts = await turnstile.verifyTurnstile(
+					env,
+					body.turnstile_token,
+					"admin_login",
+					clientIp,
+				);
+				if (!ts.ok) {
+					return jsonError(ts.error || "人机验证失败", 403);
+				}
+				const cleanUser = body.username.trim();
+				const buckets = [`admin_ip:${clientIp}`, `admin_acct:${cleanUser}`];
+				const limit = await auth.checkMultiBucketLockout(env, buckets);
 				if (limit.blocked) {
 					return jsonError(
 						`登录失败次数过多，请在 ${limit.remainingSeconds} 秒后再试`,
 						429,
 					);
 				}
-				const ok = await auth.verifyAdminCredentials(
-					env,
-					body.username,
-					body.password,
-				);
+				let ok = false;
+				try {
+					ok = await auth.verifyAdminCredentials(
+						env,
+						cleanUser,
+						body.password,
+					);
+				} catch (err) {
+					if (err instanceof auth.AdminConfigError) {
+						return jsonError(err.message, err.status);
+					}
+					throw err;
+				}
 				if (!ok) {
-					const remaining = await auth.recordLoginFailure(env, clientIp);
-					if (remaining === 0) {
+					const failRes = await auth.recordMultiBucketFailure(env, buckets);
+					if (failRes.locked) {
 						return jsonError(
-							`登录失败次数过多，账户已被锁定 ${auth.LOCKOUT_SECONDS / 60} 分钟`,
+							`登录失败次数过多，账户已被锁定 ${Math.ceil(failRes.lockoutSeconds / 60)} 分钟`,
 							429,
 						);
 					}
-					return jsonError(
-						`用户名或密码错误（还剩 ${remaining} 次尝试机会）`,
-						401,
-					);
+					return jsonError("用户名或密码错误", 401);
 				}
-				await auth.clearLoginFailures(env, clientIp);
-				const cleanUser = body.username.trim();
-				const token = await auth.createSessionToken(env, cleanUser);
+				await auth.clearMultiBucketFailures(env, buckets);
+				const admin = await auth.ensureAdminAccount(env);
+				const token = await auth.createSessionToken(
+					env,
+					admin.username,
+					admin.token_version || 1,
+				);
 				const isHttps = url.protocol === "https:";
-				const cookie = `${auth.SESSION_COOKIE_NAME}=${encodeURIComponent(token)}; Max-Age=${auth.SESSION_TTL_SECONDS}; Path=/; HttpOnly; SameSite=Lax${isHttps ? "; Secure" : ""}`;
 				return jsonNoStore(
-					{ authenticated: true, username: cleanUser },
+					{ authenticated: true, username: admin.username },
 					200,
-					{ "Set-Cookie": cookie },
+					{ "Set-Cookie": auth.buildAdminCookieHeader(token, isHttps) },
 				);
 			}
 
 			if (path === "/api/admin/logout" && method === "POST") {
-				const cookie = `${auth.SESSION_COOKIE_NAME}=; Max-Age=0; Path=/; HttpOnly; SameSite=Lax`;
+				const csrf = auth.verifyCsrfOrigin(request, {
+					requireSameOrigin: false,
+				});
+				if (!csrf.ok) {
+					return jsonError(csrf.detail || "跨站请求已被拒绝", 403);
+				}
 				return jsonNoStore({ authenticated: false }, 200, {
-					"Set-Cookie": cookie,
+					"Set-Cookie": auth.buildClearAdminCookieHeader(),
 				});
 			}
 
@@ -887,6 +981,17 @@ export default {
 					}
 
 					if (path === "/api/admin/password" && method === "POST") {
+						const clientIp = auth.getClientIp(request);
+						const pwdFailBucket = `admin_pwd_ip:${clientIp}`;
+						const quota = await auth.checkBucketQuota(
+							env,
+							pwdFailBucket,
+							5,
+							900,
+						);
+						if (!quota.allowed) {
+							return jsonError("密码验证失败次数过多，请稍后再试", 429);
+						}
 						const body = await readJsonBody<{
 							old_password?: string;
 							new_password?: string;
@@ -895,17 +1000,64 @@ export default {
 							return jsonError("参数不完整", 400);
 						}
 						try {
-							await auth.updateAdminPassword(
+							const updatedAdmin = await auth.updateAdminPassword(
 								env,
 								body.old_password,
 								body.new_password,
 							);
+							await auth.clearMultiBucketFailures(env, [pwdFailBucket]);
+							if (authRes.via === "cookie") {
+								const freshToken = await auth.createSessionToken(
+									env,
+									updatedAdmin.username,
+									updatedAdmin.token_version,
+								);
+								return jsonNoStore(
+									{ updated: true },
+									200,
+									{
+										"Set-Cookie": auth.buildAdminCookieHeader(
+											freshToken,
+											url.protocol === "https:",
+										),
+									},
+								);
+							}
 							return jsonNoStore({ updated: true });
 						} catch (err) {
-							return jsonError(
-								err instanceof Error ? err.message : "密码修改失败",
-								400,
-							);
+							const msg = err instanceof Error ? err.message : "密码修改失败";
+							if (msg === "原密码错误") {
+								await auth.recordBucketEvent(env, pwdFailBucket);
+							}
+							return jsonError(msg, 400);
+						}
+					}
+
+					if (path === "/api/admin/security-config") {
+						if (method === "GET") {
+							const secCfg = await turnstile.getSecurityConfig(env.DB);
+							return jsonNoStore({
+								...secCfg,
+								turnstile_secret_configured: Boolean(
+									(env.TURNSTILE_SECRET || "").trim(),
+								),
+							});
+						}
+						if (method === "POST") {
+							const body = await readJsonBody<{
+								turnstile_enabled?: boolean;
+								turnstile_sitekey?: string;
+								email_daily_limit_per_email?: number;
+								email_daily_limit_global?: number;
+							}>(request);
+							if (!body) return jsonError("无效的请求体", 400);
+							const updated = await turnstile.saveSecurityConfig(env.DB, body);
+							return jsonNoStore({
+								...updated,
+								turnstile_secret_configured: Boolean(
+									(env.TURNSTILE_SECRET || "").trim(),
+								),
+							});
 						}
 					}
 

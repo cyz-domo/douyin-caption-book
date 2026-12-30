@@ -2679,6 +2679,17 @@ dialog.reader-dialog::backdrop {
   }
 }
 
+.turnstile-slot {
+  display: flex;
+  justify-content: center;
+  min-height: 65px;
+  margin: 4px 0;
+}
+
+.turnstile-slot.hidden {
+  display: none;
+}
+
 @media (max-width: 360px) {
   .code-row {
     flex-wrap: wrap;

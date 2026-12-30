@@ -1,14 +1,16 @@
 import {
-	checkRateLimit,
-	clearLoginFailures,
+	checkBucketQuota,
+	checkMultiBucketLockout,
+	clearMultiBucketFailures,
+	consumeFixedWindowQuota,
 	getCookieValue,
 	getSecretKey,
 	hmacSha256Hex,
-	LOCKOUT_SECONDS,
 	nowIso,
 	pbkdf2Hex,
 	randomHex,
-	recordLoginFailure,
+	recordBucketEvent,
+	recordMultiBucketFailure,
 	sha256Hex,
 	timingSafeEqualStr,
 } from "./auth.ts";
@@ -17,6 +19,7 @@ import {
 	isEmailConfigured,
 	sendVerificationEmail,
 } from "./mailer.ts";
+import { getSecurityConfig, verifyTurnstile } from "./turnstile.ts";
 
 export const READER_SESSION_COOKIE = "dybook_reader_session";
 export const READER_SESSION_TTL_SECONDS = 60 * 60 * 24 * 30; // 30 days
@@ -25,6 +28,16 @@ const CODE_COOLDOWN_SECONDS = 60;
 const CODE_MAX_PER_HOUR_IP = 10;
 const CODE_MAX_ATTEMPTS = 5;
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
+const DUMMY_PBKDF2_SALT = "00112233445566778899aabbccddeeff";
+const DUMMY_PBKDF2_HASH = "0".repeat(64);
+const REGISTER_IP_LIMIT = 10;
+const REGISTER_IP_WINDOW = 900;
+const RESET_IP_LIMIT = 10;
+const RESET_ACCT_LIMIT = 10;
+const RESET_WINDOW = 900;
+const CHANGE_PWD_USER_LIMIT = 5;
+const CHANGE_PWD_IP_LIMIT = 10;
+const CHANGE_PWD_WINDOW = 900;
 
 export interface ReaderUserDTO {
 	id: number;
@@ -33,6 +46,11 @@ export interface ReaderUserDTO {
 	email_verified: boolean;
 	created_at: string;
 	last_login_at: string;
+}
+
+export interface ReaderAuthResult {
+	user: ReaderUserDTO;
+	tokenVersion: number;
 }
 
 export interface ReaderProgressItem {
@@ -92,9 +110,12 @@ function toReaderDTO(row: {
 export async function createReaderSessionToken(
 	env: Env,
 	user: ReaderUserDTO,
+	tokenVersion = 1,
 ): Promise<string> {
 	const exp = Math.floor(Date.now() / 1000) + READER_SESSION_TTL_SECONDS;
-	const payload = `reader|${user.id}|${user.email}|${exp}`;
+	const safeVer =
+		Number.isInteger(tokenVersion) && tokenVersion >= 1 ? tokenVersion : 1;
+	const payload = `reader|${user.id}|${user.email}|${safeVer}|${exp}`;
 	const sig = await hmacSha256Hex(await getSecretKey(env), payload);
 	return `${payload}|${sig}`;
 }
@@ -114,24 +135,27 @@ export async function getReaderFromRequest(
 	const token = getCookieValue(request, READER_SESSION_COOKIE);
 	if (!token) return null;
 	const parts = token.split("|");
-	if (parts.length !== 5 || parts[0] !== "reader") return null;
-	const [, userIdStr, email, expStr, sig] = parts;
+	if (parts.length !== 6 || parts[0] !== "reader") return null;
+	const [, userIdStr, email, verStr, expStr, sig] = parts;
 	const userId = Number.parseInt(userIdStr, 10);
+	const ver = Number.parseInt(verStr, 10);
 	const exp = Number.parseInt(expStr, 10);
 	if (
 		!Number.isInteger(userId) ||
 		userId <= 0 ||
+		!Number.isInteger(ver) ||
+		ver < 1 ||
 		!Number.isFinite(exp) ||
 		exp < Math.floor(Date.now() / 1000)
 	) {
 		return null;
 	}
-	const payload = `reader|${userIdStr}|${email}|${expStr}`;
+	const payload = `reader|${userIdStr}|${email}|${verStr}|${expStr}`;
 	const expected = await hmacSha256Hex(await getSecretKey(env), payload);
 	if (!timingSafeEqualStr(sig, expected)) return null;
 
 	const row = await env.DB.prepare(
-		"SELECT id, email, nickname, email_verified, created_at, last_login_at FROM reader_users WHERE id = ? AND email = ?",
+		"SELECT id, email, nickname, email_verified, token_version, created_at, last_login_at FROM reader_users WHERE id = ? AND email = ?",
 	)
 		.bind(userId, email)
 		.first<{
@@ -139,10 +163,13 @@ export async function getReaderFromRequest(
 			email: string;
 			nickname: string;
 			email_verified: number;
+			token_version: number;
 			created_at: string;
 			last_login_at: string;
 		}>();
-	return row ? toReaderDTO(row) : null;
+	if (!row) return null;
+	if (Number(row.token_version || 1) !== ver) return null;
+	return toReaderDTO(row);
 }
 
 export async function sendVerificationCode(
@@ -150,13 +177,25 @@ export async function sendVerificationCode(
 	rawEmail: string,
 	purpose: "register" | "reset_password",
 	clientIp: string,
-): Promise<{ sent: boolean; expires_in: number }> {
+	turnstileToken?: string,
+): Promise<{ sent: boolean; expires_in: number; message: string }> {
 	const email = normalizeEmail(rawEmail);
 	if (!isValidEmail(email)) {
 		throw { status: 400, detail: "请输入有效的邮箱地址" } satisfies ReaderHttpError;
 	}
 
-	const cfg = await getEmailConfig(env.DB);
+	const ts = await verifyTurnstile(env, turnstileToken, "send_code", clientIp);
+	if (!ts.ok) {
+		throw {
+			status: 403,
+			detail: ts.error || "人机验证失败",
+		} satisfies ReaderHttpError;
+	}
+
+	const [cfg, secCfg] = await Promise.all([
+		getEmailConfig(env.DB),
+		getSecurityConfig(env.DB),
+	]);
 	if (purpose === "register" && !cfg.registration_enabled) {
 		throw { status: 403, detail: "当前站点暂未开放读者自注册" } satisfies ReaderHttpError;
 	}
@@ -164,6 +203,80 @@ export async function sendVerificationCode(
 		throw {
 			status: 503,
 			detail: "站点尚未配置邮件发送服务，暂时无法发送验证码",
+		} satisfies ReaderHttpError;
+	}
+
+	const now = Math.floor(Date.now() / 1000);
+
+	// Opportunistically prune expired verification rows older than 24h
+	await env.DB.prepare("DELETE FROM email_verifications WHERE expires_at < ?")
+		.bind(now - 86400)
+		.run();
+
+	// Per-IP hourly limit (also counts reset attempts for unregistered emails via auth_rate_events)
+	const ipBucket = `send_code_ip:${clientIp}`;
+	const ipQuota = await consumeFixedWindowQuota(
+		env,
+		ipBucket,
+		CODE_MAX_PER_HOUR_IP,
+		3600,
+	);
+	if (!ipQuota.allowed) {
+		throw {
+			status: 429,
+			detail: "当前网络请求验证码次数过多，请 1 小时后再试",
+		} satisfies ReaderHttpError;
+	}
+
+	const ipCount = await env.DB.prepare(
+		"SELECT COUNT(*) AS cnt FROM email_verifications WHERE client_ip = ? AND created_at > ?",
+	)
+		.bind(clientIp, now - 3600)
+		.first<{ cnt: number }>();
+	if (Number(ipCount?.cnt || 0) >= CODE_MAX_PER_HOUR_IP) {
+		throw {
+			status: 429,
+			detail: "当前网络请求验证码次数过多，请 1 小时后再试",
+		} satisfies ReaderHttpError;
+	}
+
+	// Global daily circuit breaker
+	const globalDaily = await env.DB.prepare(
+		"SELECT COUNT(*) AS cnt FROM email_verifications WHERE created_at > ?",
+	)
+		.bind(now - 86400)
+		.first<{ cnt: number }>();
+	if (Number(globalDaily?.cnt || 0) >= secCfg.email_daily_limit_global) {
+		throw {
+			status: 429,
+			detail: "站点今日验证码发送配额已达上限，请明日再试",
+		} satisfies ReaderHttpError;
+	}
+
+	// Per-email daily limit
+	const emailDaily = await env.DB.prepare(
+		"SELECT COUNT(*) AS cnt FROM email_verifications WHERE email = ? AND created_at > ?",
+	)
+		.bind(email, now - 86400)
+		.first<{ cnt: number }>();
+	if (Number(emailDaily?.cnt || 0) >= secCfg.email_daily_limit_per_email) {
+		throw {
+			status: 429,
+			detail: "该邮箱今日验证码请求次数已达上限，请明日再试",
+		} satisfies ReaderHttpError;
+	}
+
+	// Per-(email, purpose) 60s cooldown
+	const recentForEmail = await env.DB.prepare(
+		"SELECT created_at FROM email_verifications WHERE email = ? AND purpose = ? ORDER BY created_at DESC LIMIT 1",
+	)
+		.bind(email, purpose)
+		.first<{ created_at: number }>();
+	if (recentForEmail && now - recentForEmail.created_at < CODE_COOLDOWN_SECONDS) {
+		const wait = CODE_COOLDOWN_SECONDS - (now - recentForEmail.created_at);
+		throw {
+			status: 429,
+			detail: `发送过于频繁，请在 ${wait} 秒后再试`,
 		} satisfies ReaderHttpError;
 	}
 
@@ -179,34 +292,14 @@ export async function sendVerificationCode(
 			detail: "该邮箱已注册，请直接登录或使用找回密码",
 		} satisfies ReaderHttpError;
 	}
+
+	const resetMsg = "如果该邮箱已注册，验证码已发送至邮箱，10 分钟内有效。";
 	if (purpose === "reset_password" && !existingUser) {
-		throw { status: 404, detail: "该邮箱尚未注册" } satisfies ReaderHttpError;
-	}
-
-	const now = Math.floor(Date.now() / 1000);
-	const recentForEmail = await env.DB.prepare(
-		"SELECT created_at FROM email_verifications WHERE email = ? AND purpose = ? ORDER BY created_at DESC LIMIT 1",
-	)
-		.bind(email, purpose)
-		.first<{ created_at: number }>();
-	if (recentForEmail && now - recentForEmail.created_at < CODE_COOLDOWN_SECONDS) {
-		const wait = CODE_COOLDOWN_SECONDS - (now - recentForEmail.created_at);
-		throw {
-			status: 429,
-			detail: `发送过于频繁，请在 ${wait} 秒后再试`,
-		} satisfies ReaderHttpError;
-	}
-
-	const ipCount = await env.DB.prepare(
-		"SELECT COUNT(*) AS cnt FROM email_verifications WHERE client_ip = ? AND created_at > ?",
-	)
-		.bind(clientIp, now - 3600)
-		.first<{ cnt: number }>();
-	if ((ipCount?.cnt || 0) >= CODE_MAX_PER_HOUR_IP) {
-		throw {
-			status: 429,
-			detail: "当前网络请求验证码次数过多，请 1 小时后再试",
-		} satisfies ReaderHttpError;
+		return {
+			sent: true,
+			expires_in: CODE_TTL_SECONDS,
+			message: resetMsg,
+		};
 	}
 
 	const code = generateSixDigitCode();
@@ -231,7 +324,14 @@ export async function sendVerificationCode(
 		} satisfies ReaderHttpError;
 	}
 
-	return { sent: true, expires_in: CODE_TTL_SECONDS };
+	return {
+		sent: true,
+		expires_in: CODE_TTL_SECONDS,
+		message:
+			purpose === "reset_password"
+				? resetMsg
+				: "验证码已发送至邮箱，10 分钟内有效（如未收到请检查垃圾邮件箱）。",
+	};
 }
 
 async function consumeVerificationCode(
@@ -294,7 +394,21 @@ async function consumeVerificationCode(
 export async function registerReader(
 	env: Env,
 	input: { email?: string; code?: string; password?: string; nickname?: string },
-): Promise<ReaderUserDTO> {
+	clientIp: string,
+): Promise<ReaderAuthResult> {
+	const ipQuota = await consumeFixedWindowQuota(
+		env,
+		`reader_reg_ip:${clientIp}`,
+		REGISTER_IP_LIMIT,
+		REGISTER_IP_WINDOW,
+	);
+	if (!ipQuota.allowed) {
+		throw {
+			status: 429,
+			detail: "注册请求过于频繁，请稍后再试",
+		} satisfies ReaderHttpError;
+	}
+
 	const cfg = await getEmailConfig(env.DB);
 	if (!cfg.registration_enabled) {
 		throw { status: 403, detail: "当前站点暂未开放读者自注册" } satisfies ReaderHttpError;
@@ -326,29 +440,51 @@ export async function registerReader(
 	const now = nowIso();
 
 	const res = await env.DB.prepare(
-		`INSERT INTO reader_users (email, nickname, salt, password_hash, email_verified, created_at, updated_at, last_login_at)
-		 VALUES (?, ?, ?, ?, 1, ?, ?, ?)`,
+		`INSERT INTO reader_users (email, nickname, salt, password_hash, email_verified, token_version, created_at, updated_at, last_login_at)
+		 VALUES (?, ?, ?, ?, 1, 1, ?, ?, ?)`,
 	)
 		.bind(email, nickname, salt, passwordHash, now, now, now)
 		.run();
 
 	return {
-		id: Number(res.meta.last_row_id),
-		email,
-		nickname,
-		email_verified: true,
-		created_at: now,
-		last_login_at: now,
+		user: {
+			id: Number(res.meta.last_row_id),
+			email,
+			nickname,
+			email_verified: true,
+			created_at: now,
+			last_login_at: now,
+		},
+		tokenVersion: 1,
 	};
 }
 
 export async function loginReader(
 	env: Env,
-	input: { email?: string; password?: string },
+	input: { email?: string; password?: string; turnstile_token?: string },
 	clientIp: string,
-): Promise<ReaderUserDTO> {
-	const limitKey = `reader:${clientIp}`;
-	const limit = await checkRateLimit(env, limitKey);
+): Promise<ReaderAuthResult> {
+	const email = normalizeEmail(input.email);
+	const password = String(input.password || "");
+	if (!isValidEmail(email) || !password) {
+		throw { status: 400, detail: "请输入邮箱和密码" } satisfies ReaderHttpError;
+	}
+
+	const ts = await verifyTurnstile(
+		env,
+		input.turnstile_token,
+		"reader_login",
+		clientIp,
+	);
+	if (!ts.ok) {
+		throw {
+			status: 403,
+			detail: ts.error || "人机验证失败",
+		} satisfies ReaderHttpError;
+	}
+
+	const buckets = [`reader_ip:${clientIp}`, `reader_acct:${email}`];
+	const limit = await checkMultiBucketLockout(env, buckets);
 	if (limit.blocked) {
 		throw {
 			status: 429,
@@ -356,14 +492,8 @@ export async function loginReader(
 		} satisfies ReaderHttpError;
 	}
 
-	const email = normalizeEmail(input.email);
-	const password = String(input.password || "");
-	if (!isValidEmail(email) || !password) {
-		throw { status: 400, detail: "请输入邮箱和密码" } satisfies ReaderHttpError;
-	}
-
 	const row = await env.DB.prepare(
-		"SELECT id, email, nickname, salt, password_hash, email_verified, created_at, last_login_at FROM reader_users WHERE email = ?",
+		"SELECT id, email, nickname, salt, password_hash, email_verified, token_version, created_at, last_login_at FROM reader_users WHERE email = ?",
 	)
 		.bind(email)
 		.first<{
@@ -373,65 +503,100 @@ export async function loginReader(
 			salt: string;
 			password_hash: string;
 			email_verified: number;
+			token_version: number;
 			created_at: string;
 			last_login_at: string;
 		}>();
 
-	const valid =
-		row !== null &&
-		timingSafeEqualStr(await pbkdf2Hex(password, row.salt), row.password_hash);
-	if (!valid || !row) {
-		const remaining = await recordLoginFailure(env, limitKey);
-		if (remaining === 0) {
+	// Always perform PBKDF2 to eliminate timing oracle for non-existent emails
+	const derived = await pbkdf2Hex(password, row ? row.salt : DUMMY_PBKDF2_SALT);
+	const match = timingSafeEqualStr(
+		derived,
+		row ? row.password_hash : DUMMY_PBKDF2_HASH,
+	);
+
+	if (!row || !match) {
+		const res = await recordMultiBucketFailure(env, buckets);
+		if (res.locked) {
 			throw {
 				status: 429,
-				detail: `登录失败次数过多，请 ${LOCKOUT_SECONDS / 60} 分钟后再试`,
+				detail: `登录失败次数过多，请 ${Math.ceil(res.lockoutSeconds / 60)} 分钟后再试`,
 			} satisfies ReaderHttpError;
 		}
 		throw {
 			status: 401,
-			detail: `邮箱或密码错误（还剩 ${remaining} 次尝试机会）`,
+			detail: "邮箱或密码错误",
 		} satisfies ReaderHttpError;
 	}
 
-	await clearLoginFailures(env, limitKey);
+	await clearMultiBucketFailures(env, buckets);
 	const now = nowIso();
 	await env.DB.prepare("UPDATE reader_users SET last_login_at = ? WHERE id = ?")
 		.bind(now, row.id)
 		.run();
-	return toReaderDTO({ ...row, last_login_at: now });
+	return {
+		user: toReaderDTO({ ...row, last_login_at: now }),
+		tokenVersion: Number(row.token_version || 1),
+	};
 }
 
 export async function resetReaderPassword(
 	env: Env,
 	input: { email?: string; code?: string; new_password?: string },
+	clientIp: string,
 ): Promise<void> {
 	const email = normalizeEmail(input.email);
 	if (!isValidEmail(email)) {
 		throw { status: 400, detail: "请输入有效的邮箱地址" } satisfies ReaderHttpError;
 	}
+	const [ipQuota, acctQuota] = await Promise.all([
+		consumeFixedWindowQuota(
+			env,
+			`reader_reset_ip:${clientIp}`,
+			RESET_IP_LIMIT,
+			RESET_WINDOW,
+		),
+		consumeFixedWindowQuota(
+			env,
+			`reader_reset_acct:${email}`,
+			RESET_ACCT_LIMIT,
+			RESET_WINDOW,
+		),
+	]);
+	if (!ipQuota.allowed || !acctQuota.allowed) {
+		throw {
+			status: 429,
+			detail: "密码重置请求过于频繁，请稍后再试",
+		} satisfies ReaderHttpError;
+	}
+
 	const newPassword = String(input.new_password || "");
 	if (newPassword.length < 6 || newPassword.length > 128) {
 		throw { status: 400, detail: "新密码长度需在 6 到 128 位之间" } satisfies ReaderHttpError;
 	}
 	const row = await env.DB.prepare(
-		"SELECT id FROM reader_users WHERE email = ?",
+		"SELECT id, token_version FROM reader_users WHERE email = ?",
 	)
 		.bind(email)
-		.first<{ id: number }>();
+		.first<{ id: number; token_version: number }>();
 	if (!row) {
-		throw { status: 404, detail: "该邮箱尚未注册" } satisfies ReaderHttpError;
+		throw {
+			status: 400,
+			detail: "验证码不正确或已过期，请重新获取",
+		} satisfies ReaderHttpError;
 	}
 
 	await consumeVerificationCode(env.DB, email, "reset_password", input.code || "");
 
 	const salt = randomHex(16);
 	const passwordHash = await pbkdf2Hex(newPassword, salt);
+	const nextVersion = Number(row.token_version || 1) + 1;
 	await env.DB.prepare(
-		"UPDATE reader_users SET salt = ?, password_hash = ?, updated_at = ? WHERE id = ?",
+		"UPDATE reader_users SET salt = ?, password_hash = ?, token_version = ?, updated_at = ? WHERE id = ?",
 	)
-		.bind(salt, passwordHash, nowIso(), row.id)
+		.bind(salt, passwordHash, nextVersion, nowIso(), row.id)
 		.run();
+	await clearMultiBucketFailures(env, [`reader_acct:${email}`]);
 }
 
 export async function listReaderProgress(
@@ -600,9 +765,7 @@ export async function deleteReaderProgress(
 
 export async function listAdminReaders(
 	db: D1Database,
-): Promise<
-	Array<ReaderUserDTO & { article_count: number }>
-> {
+): Promise<Array<ReaderUserDTO & { article_count: number }>> {
 	const res = await db
 		.prepare(
 			`SELECT
@@ -650,7 +813,21 @@ export async function changeReaderPassword(
 	env: Env,
 	userId: number,
 	input: { old_password?: string; new_password?: string },
-): Promise<void> {
+	clientIp: string,
+): Promise<ReaderAuthResult> {
+	const userBucket = `reader_pwd_user:${userId}`;
+	const ipBucket = `reader_pwd_ip:${clientIp}`;
+	const [uQuota, iQuota] = await Promise.all([
+		checkBucketQuota(env, userBucket, CHANGE_PWD_USER_LIMIT, CHANGE_PWD_WINDOW),
+		checkBucketQuota(env, ipBucket, CHANGE_PWD_IP_LIMIT, CHANGE_PWD_WINDOW),
+	]);
+	if (!uQuota.allowed || !iQuota.allowed) {
+		throw {
+			status: 429,
+			detail: "密码验证失败次数过多，请稍后再试",
+		} satisfies ReaderHttpError;
+	}
+
 	const oldPassword = String(input.old_password || "");
 	const newPassword = String(input.new_password || "");
 	if (!oldPassword) {
@@ -664,10 +841,20 @@ export async function changeReaderPassword(
 	}
 
 	const row = await env.DB.prepare(
-		"SELECT id, salt, password_hash FROM reader_users WHERE id = ?",
+		"SELECT id, email, nickname, salt, password_hash, email_verified, token_version, created_at, last_login_at FROM reader_users WHERE id = ?",
 	)
 		.bind(userId)
-		.first<{ id: number; salt: string; password_hash: string }>();
+		.first<{
+			id: number;
+			email: string;
+			nickname: string;
+			salt: string;
+			password_hash: string;
+			email_verified: number;
+			token_version: number;
+			created_at: string;
+			last_login_at: string;
+		}>();
 	if (!row) {
 		throw { status: 404, detail: "账户不存在" } satisfies ReaderHttpError;
 	}
@@ -677,14 +864,24 @@ export async function changeReaderPassword(
 		row.password_hash,
 	);
 	if (!ok) {
+		await Promise.all([
+			recordBucketEvent(env, userBucket),
+			recordBucketEvent(env, ipBucket),
+		]);
 		throw { status: 400, detail: "原密码错误" } satisfies ReaderHttpError;
 	}
 
 	const salt = randomHex(16);
 	const passwordHash = await pbkdf2Hex(newPassword, salt);
+	const nextVersion = Number(row.token_version || 1) + 1;
 	await env.DB.prepare(
-		"UPDATE reader_users SET salt = ?, password_hash = ?, updated_at = ? WHERE id = ?",
+		"UPDATE reader_users SET salt = ?, password_hash = ?, token_version = ?, updated_at = ? WHERE id = ?",
 	)
-		.bind(salt, passwordHash, nowIso(), row.id)
+		.bind(salt, passwordHash, nextVersion, nowIso(), row.id)
 		.run();
+	await clearMultiBucketFailures(env, [userBucket, ipBucket]);
+	return {
+		user: toReaderDTO(row),
+		tokenVersion: nextVersion,
+	};
 }

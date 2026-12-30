@@ -29,6 +29,8 @@ export default defineConfig({
 			ADMIN_USERNAME: bindings.text("admin"),
 			ADMIN_PASSWORD: bindings.secret(),
 			APP_SECRET_KEY: bindings.secret(),
+			TURNSTILE_SECRET: bindings.secret(),
+			TURNSTILE_HOSTNAMES: bindings.text("douyin-caption-book.cyz13.workers.dev"),
 		},
 	},
 });

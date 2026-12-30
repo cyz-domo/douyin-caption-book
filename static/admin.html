@@ -14,11 +14,12 @@
   <div id="loginGate" class="login-gate">
     <div class="login-card">
       <div class="login-brand">🔐 抖音简介书 · 管理后台</div>
-      <p class="muted">请输入管理员账号与密码（连续失败 5 次将自动锁定 15 分钟）</p>
+      <p class="muted">请输入管理员账号与密码</p>
       <label class="field-label">用户名</label>
       <input id="loginUsername" class="input" type="text" value="admin" autocomplete="username" />
       <label class="field-label">密码</label>
-      <input id="loginPassword" class="input" type="password" placeholder="默认密码：admin123456（登录后请修改）" autocomplete="current-password" />
+      <input id="loginPassword" class="input" type="password" placeholder="请输入管理员密码" autocomplete="current-password" />
+      <div id="adminLoginTurnstile" class="hidden" style="margin:12px 0;display:flex;justify-content:center;"></div>
       <div id="loginError" class="status-banner error hidden"></div>
       <button id="loginSubmitBtn" class="btn btn-primary btn-block" onclick="submitAdminLogin()">登录后台</button>
       <div class="login-footer"><a href="/">← 返回前台阅读页</a></div>
@@ -177,7 +178,7 @@
 
           <div class="panel-card">
             <h2>后台管理员密码修改</h2>
-            <p class="muted">默认账号 <code>admin</code> / <code>admin123456</code>，首次部署到公网服务器请务必修改为强密码。</p>
+            <p class="muted">请务必使用强密码（至少 8 位），修改后其他设备会话将立即失效。</p>
             <label class="field-label">原密码</label>
             <input id="oldPwd" class="input" type="password" />
             <label class="field-label">新密码（至少 8 位）</label>
@@ -246,6 +247,23 @@
               <button id="emailTestBtn" class="btn btn-outline btn-sm" onclick="sendTestEmailConfig()">发送测试邮件</button>
             </div>
             <div id="emailConfigStatus" class="status-banner hidden"></div>
+          </div>
+
+          <!-- 云端模式：登录与发信安全策略 -->
+          <div id="cloudSecurityCard" class="panel-card hidden">
+            <h2>人机验证与防刷策略</h2>
+            <p class="muted">Turnstile 状态：<strong id="secTurnstileBadge">检测中...</strong></p>
+            <div class="options-row">
+              <label class="checkbox-label"><input type="checkbox" id="secTurnstileEnabled" checked /> 开启 Cloudflare Turnstile 人机验证（管理员登录、读者登录、发送验证码）</label>
+            </div>
+            <label class="field-label" for="secEmailDailyPerEmail">单邮箱每日验证码上限</label>
+            <input id="secEmailDailyPerEmail" class="input" type="number" min="1" max="50" value="5" />
+            <label class="field-label" for="secEmailDailyGlobal">全站每日验证码总上限（防刷熔断）</label>
+            <input id="secEmailDailyGlobal" class="input" type="number" min="1" max="1000" value="80" />
+            <div class="options-row" style="margin-top:12px;">
+              <button class="btn btn-primary btn-sm" onclick="saveCloudSecurityConfig()">保存安全策略</button>
+            </div>
+            <div id="cloudSecStatus" class="status-banner hidden"></div>
           </div>
 
           <!-- 云端模式：已注册阅读账户列表 -->

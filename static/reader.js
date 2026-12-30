@@ -32,8 +32,16 @@ const state = {
     authenticated: false,
     registration_enabled: false,
     email_configured: false,
+    turnstile_enabled: false,
+    turnstile_sitekey: "",
     user: null,
   },
+  turnstileWidgets: {
+    login: { id: null, token: "" },
+    register: { id: null, token: "" },
+    reset: { id: null, token: "" },
+  },
+  turnstileScriptPromise: null,
   cloudProgress: new Map(),
   cloudSyncTimer: null,
   sendCodeTimers: { register: null, reset_password: null },
@@ -1467,6 +1475,91 @@ async function loadCloudProgressAfterLogin(mergeGuest = false) {
   }
 }
 
+function ensureTurnstileScript() {
+  if (window.turnstile && typeof window.turnstile.render === "function") {
+    return Promise.resolve();
+  }
+  if (state.turnstileScriptPromise) return state.turnstileScriptPromise;
+  state.turnstileScriptPromise = new Promise((resolve, reject) => {
+    const existing = document.querySelector('script[data-turnstile-loader="1"]');
+    if (existing) {
+      existing.addEventListener("load", () => resolve(), { once: true });
+      existing.addEventListener("error", () => reject(new Error("Turnstile 加载失败")), { once: true });
+      return;
+    }
+    const script = document.createElement("script");
+    script.src = "https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit";
+    script.async = true;
+    script.defer = true;
+    script.dataset.turnstileLoader = "1";
+    script.onload = () => resolve();
+    script.onerror = () => {
+      state.turnstileScriptPromise = null;
+      reject(new Error("人机验证组件加载失败"));
+    };
+    document.head.appendChild(script);
+  });
+  return state.turnstileScriptPromise;
+}
+
+function getTurnstileSlotConfig(slot) {
+  if (slot === "register") return { elId: "readerRegTurnstile", action: "send_code" };
+  if (slot === "reset") return { elId: "readerResetTurnstile", action: "send_code" };
+  return { elId: "readerLoginTurnstile", action: "reader_login" };
+}
+
+async function renderReaderTurnstile(slot) {
+  const cfg = getTurnstileSlotConfig(slot);
+  const el = document.getElementById(cfg.elId);
+  if (!el) return;
+  const enabled = Boolean(
+    state.readerSession.turnstile_enabled && state.readerSession.turnstile_sitekey
+  );
+  if (!enabled) {
+    el.classList.add("hidden");
+    return;
+  }
+  el.classList.remove("hidden");
+  const entry = state.turnstileWidgets[slot];
+  try {
+    await ensureTurnstileScript();
+  } catch (err) {
+    setReaderAuthMsg(err.message || "人机验证组件加载失败", "error");
+    return;
+  }
+  if (!window.turnstile || typeof window.turnstile.render !== "function") return;
+  if (entry.id !== null) {
+    if (!entry.token) {
+      try { window.turnstile.reset(entry.id); } catch (_) {}
+    }
+    return;
+  }
+  entry.id = window.turnstile.render(el, {
+    sitekey: state.readerSession.turnstile_sitekey,
+    action: cfg.action,
+    theme: state.theme === "dark" ? "dark" : "light",
+    language: "zh-cn",
+    callback: (token) => {
+      entry.token = token || "";
+    },
+    "expired-callback": () => {
+      entry.token = "";
+    },
+    "error-callback": () => {
+      entry.token = "";
+    },
+  });
+}
+
+function resetReaderTurnstile(slot) {
+  const entry = state.turnstileWidgets[slot];
+  if (!entry) return;
+  entry.token = "";
+  if (entry.id !== null && window.turnstile && typeof window.turnstile.reset === "function") {
+    try { window.turnstile.reset(entry.id); } catch (_) {}
+  }
+}
+
 async function loadReaderSession() {
   try {
     const data = await readerApi("/api/reader/session");
@@ -1474,6 +1567,8 @@ async function loadReaderSession() {
       authenticated: Boolean(data.authenticated),
       registration_enabled: Boolean(data.registration_enabled),
       email_configured: Boolean(data.email_configured),
+      turnstile_enabled: Boolean(data.turnstile_enabled),
+      turnstile_sitekey: String(data.turnstile_sitekey || ""),
       user: data.user || null,
     };
     updateReaderAuthUI();
@@ -1512,14 +1607,15 @@ function switchReaderAuthMode(mode) {
   document.getElementById("readerRegisterForm").classList.toggle("hidden", mode !== "register");
   document.getElementById("readerResetForm").classList.toggle("hidden", mode !== "reset");
   setReaderAuthMsg("");
+  renderReaderTurnstile(mode === "register" ? "register" : mode === "reset" ? "reset" : "login");
 }
 
 function openReaderAuthDialog(mode = "login") {
   closeAllPopovers();
   updateReaderAuthUI();
-  switchReaderAuthMode(mode);
   const dialog = document.getElementById("readerAuthDialog");
   if (dialog && !dialog.open) dialog.showModal();
+  switchReaderAuthMode(mode);
 }
 
 function closeReaderAuthDialog() {
@@ -1561,10 +1657,19 @@ async function sendReaderCode(purpose) {
   );
   const btnId =
     purpose === "reset_password" ? "readerResetSendCodeBtn" : "readerRegSendCodeBtn";
+  const slot = purpose === "reset_password" ? "reset" : "register";
   const email = (emailInput?.value || "").trim();
   if (!email) {
     setReaderAuthMsg("请先填写邮箱地址", "error");
     emailInput?.focus();
+    return;
+  }
+  const tsEnabled = Boolean(
+    state.readerSession.turnstile_enabled && state.readerSession.turnstile_sitekey
+  );
+  const tsToken = state.turnstileWidgets[slot]?.token || "";
+  if (tsEnabled && !tsToken) {
+    setReaderAuthMsg("请先完成人机验证", "error");
     return;
   }
   const btn = document.getElementById(btnId);
@@ -1572,21 +1677,34 @@ async function sendReaderCode(purpose) {
   btn.textContent = "发送中...";
   setReaderAuthMsg("");
   try {
-    await readerApi("/api/reader/send-code", {
+    const res = await readerApi("/api/reader/send-code", {
       method: "POST",
-      body: JSON.stringify({ email, purpose }),
+      body: JSON.stringify({ email, purpose, turnstile_token: tsToken }),
     });
-    setReaderAuthMsg("验证码已发送至邮箱，10 分钟内有效（如未收到请检查垃圾邮件箱）。", "success");
+    setReaderAuthMsg(
+      res.message || "验证码已发送至邮箱，10 分钟内有效（如未收到请检查垃圾邮件箱）。",
+      "success"
+    );
     startSendCodeCooldown(purpose, btnId, 60);
   } catch (err) {
     btn.disabled = false;
     btn.textContent = "发送验证码";
     setReaderAuthMsg(err.message, "error");
+  } finally {
+    if (tsEnabled) resetReaderTurnstile(slot);
   }
 }
 
 async function submitReaderLogin(e) {
   e.preventDefault();
+  const tsEnabled = Boolean(
+    state.readerSession.turnstile_enabled && state.readerSession.turnstile_sitekey
+  );
+  const tsToken = state.turnstileWidgets.login?.token || "";
+  if (tsEnabled && !tsToken) {
+    setReaderAuthMsg("请先完成人机验证", "error");
+    return;
+  }
   const btn = document.getElementById("readerLoginSubmitBtn");
   btn.disabled = true;
   setReaderAuthMsg("");
@@ -1596,6 +1714,7 @@ async function submitReaderLogin(e) {
       body: JSON.stringify({
         email: document.getElementById("readerLoginEmail").value.trim(),
         password: document.getElementById("readerLoginPassword").value,
+        turnstile_token: tsToken,
       }),
     });
     state.readerSession.authenticated = true;
@@ -1608,6 +1727,7 @@ async function submitReaderLogin(e) {
     setReaderAuthMsg(err.message, "error");
   } finally {
     btn.disabled = false;
+    if (tsEnabled) resetReaderTurnstile("login");
   }
 }
 

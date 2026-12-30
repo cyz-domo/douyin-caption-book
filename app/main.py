@@ -509,7 +509,17 @@ def api_reader_session() -> dict[str, Any]:
         "authenticated": False,
         "registration_enabled": False,
         "email_configured": False,
+        "turnstile_enabled": False,
+        "turnstile_sitekey": "",
         "user": None,
+    }
+
+
+@app.get("/api/admin/auth-config")
+def api_admin_auth_config() -> dict[str, Any]:
+    return {
+        "turnstile_enabled": False,
+        "turnstile_sitekey": "",
     }
 
 
@@ -584,23 +594,23 @@ async def api_cloud_sync_push(
 
 @app.post("/api/admin/login")
 def api_admin_login(req: AdminLoginRequest, request: Request, response: Response) -> dict[str, Any]:
+    security.verify_csrf_origin(request, require_same_origin=False)
     client_ip = security.get_client_ip(request)
-    security.check_rate_limit(client_ip)
+    clean_user = req.username.strip()
+    buckets = [f"admin_ip:{client_ip}", f"admin_acct:{clean_user}"]
+    security.check_multi_rate_limit(buckets)
 
-    if not security.verify_admin_credentials(req.username, req.password):
-        remaining = security.record_login_failure(client_ip)
-        if remaining == 0:
+    if not security.verify_admin_credentials(clean_user, req.password):
+        locked, lockout_sec = security.record_multi_failure(buckets)
+        if locked:
             raise HTTPException(
                 status_code=429,
-                detail=f"登录失败次数过多，账户已被锁定 {security.LOCKOUT_SECONDS // 60} 分钟",
+                detail=f"登录失败次数过多，账户已被锁定 {max(1, (lockout_sec + 59) // 60)} 分钟",
             )
-        raise HTTPException(
-            status_code=401,
-            detail=f"用户名或密码错误（还剩 {remaining} 次尝试机会）",
-        )
+        raise HTTPException(status_code=401, detail="用户名或密码错误")
 
-    security.clear_login_failures(client_ip)
-    token = security.create_session_token(req.username.strip())
+    security.clear_multi_failures(buckets)
+    token = security.create_session_token(clean_user, security.get_admin_token_version())
     response.set_cookie(
         key=security.SESSION_COOKIE_NAME,
         value=token,
@@ -610,11 +620,12 @@ def api_admin_login(req: AdminLoginRequest, request: Request, response: Response
         secure=COOKIE_SECURE,
         path="/",
     )
-    return {"authenticated": True, "username": req.username.strip()}
+    return {"authenticated": True, "username": clean_user}
 
 
 @app.post("/api/admin/logout")
-def api_admin_logout(response: Response) -> dict[str, bool]:
+def api_admin_logout(request: Request, response: Response) -> dict[str, bool]:
+    security.verify_csrf_origin(request, require_same_origin=False)
     response.delete_cookie(key=security.SESSION_COOKIE_NAME, path="/")
     return {"authenticated": False}
 
@@ -622,12 +633,32 @@ def api_admin_logout(response: Response) -> dict[str, bool]:
 @app.post("/api/admin/password")
 def api_admin_change_password(
     req: ChangePasswordRequest,
-    _admin: str = Depends(security.require_admin),
+    request: Request,
+    response: Response,
+    admin_user: str = Depends(security.require_admin),
 ) -> dict[str, bool]:
+    client_ip = security.get_client_ip(request)
+    pwd_bucket = f"admin_pwd_ip:{client_ip}"
+    if not security.check_bucket_quota(pwd_bucket, 5, 900):
+        raise HTTPException(status_code=429, detail="密码验证失败次数过多，请稍后再试")
     try:
-        security.update_admin_password(req.old_password, req.new_password)
+        new_ver = security.update_admin_password(req.old_password, req.new_password)
     except ValueError as exc:
+        if str(exc) == "原密码错误":
+            security.record_bucket_event(pwd_bucket)
         raise HTTPException(status_code=400, detail=str(exc)) from exc
+    security.clear_multi_failures([pwd_bucket])
+    if admin_user != "api-token":
+        fresh_token = security.create_session_token(admin_user, new_ver)
+        response.set_cookie(
+            key=security.SESSION_COOKIE_NAME,
+            value=fresh_token,
+            max_age=security.SESSION_TTL_SECONDS,
+            httponly=True,
+            samesite="lax",
+            secure=COOKIE_SECURE,
+            path="/",
+        )
     return {"updated": True}
 
 
