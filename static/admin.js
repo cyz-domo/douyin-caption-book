@@ -125,6 +125,49 @@ async function loadAdminAuthConfig() {
   } catch (_) {}
 }
 
+const TAB_TITLES = {
+  import: "导入与同步",
+  works: "素材库",
+  articles: "文章与合集",
+  email: "发信与注册",
+  readers: "阅读账户",
+  security: "账号与安全",
+};
+
+function setStatusPill(el, text, variant = "muted") {
+  if (!el) return;
+  el.textContent = text;
+  el.className = `status-pill ${variant}`;
+}
+
+function openAdminSidebar() {
+  const sidebar = document.getElementById("adminSidebar");
+  const backdrop = document.getElementById("sidebarBackdrop");
+  const openBtn = document.getElementById("sidebarOpenBtn");
+  const main = document.getElementById("adminMain");
+  if (!sidebar) return;
+  sidebar.classList.add("is-open");
+  if (backdrop) backdrop.classList.add("is-open");
+  if (openBtn) openBtn.setAttribute("aria-expanded", "true");
+  if (main && window.innerWidth <= 900) main.inert = true;
+}
+
+function closeAdminSidebar() {
+  const sidebar = document.getElementById("adminSidebar");
+  const backdrop = document.getElementById("sidebarBackdrop");
+  const openBtn = document.getElementById("sidebarOpenBtn");
+  const main = document.getElementById("adminMain");
+  if (!sidebar) return;
+  sidebar.classList.remove("is-open");
+  if (backdrop) backdrop.classList.remove("is-open");
+  if (openBtn) openBtn.setAttribute("aria-expanded", "false");
+  if (main) main.inert = false;
+}
+
+document.addEventListener("keydown", (e) => {
+  if (e.key === "Escape") closeAdminSidebar();
+});
+
 function applyCapabilities() {
   const localEnabled = state.scraperEnabled !== false;
   const localImportGrid = document.getElementById("localImportGrid");
@@ -140,6 +183,7 @@ function applyCapabilities() {
   const cloudEmailConfigCard = document.getElementById("cloudEmailConfigCard");
   const cloudSecurityCard = document.getElementById("cloudSecurityCard");
   const cloudReadersCard = document.getElementById("cloudReadersCard");
+  const navGroupCloud = document.getElementById("navGroupCloud");
 
   if (localImportGrid) localImportGrid.classList.toggle("hidden", !localEnabled);
   if (cloudSyncGuide) cloudSyncGuide.classList.toggle("hidden", localEnabled);
@@ -153,6 +197,7 @@ function applyCapabilities() {
   if (cloudEmailConfigCard) cloudEmailConfigCard.classList.toggle("hidden", localEnabled);
   if (cloudSecurityCard) cloudSecurityCard.classList.toggle("hidden", localEnabled);
   if (cloudReadersCard) cloudReadersCard.classList.toggle("hidden", localEnabled);
+  if (navGroupCloud) navGroupCloud.classList.toggle("hidden", localEnabled);
   if (!localEnabled && cloudSyncCmd) {
     cloudSyncCmd.textContent = `python cli.py sync --server ${window.location.origin} --token <你的API_TOKEN>`;
   }
@@ -234,21 +279,30 @@ async function adminLogout() {
 }
 
 function switchAdminTab(tab) {
+  const panel = document.getElementById(`tab-${tab}`);
+  if (!panel) return;
   document.querySelectorAll(".tab-panel").forEach((el) => el.classList.remove("active"));
-  document.getElementById(`tab-${tab}`).classList.add("active");
+  panel.classList.add("active");
   document.querySelectorAll(".nav-btn").forEach((btn) => {
-    btn.classList.toggle("active", btn.dataset.tab === tab);
+    const isActive = btn.dataset.tab === tab;
+    btn.classList.toggle("active", isActive);
+    if (isActive) btn.setAttribute("aria-current", "page");
+    else btn.removeAttribute("aria-current");
   });
+  const mobileTitle = document.getElementById("mobilePageTitle");
+  if (mobileTitle) mobileTitle.textContent = TAB_TITLES[tab] || "管理后台";
+  closeAdminSidebar();
+
   if (tab === "works") loadWorks();
   if (tab === "articles") loadAdminArticles();
+  if (tab === "email" && !state.scraperEnabled) loadCloudEmailConfig();
+  if (tab === "readers" && !state.scraperEnabled) loadCloudReaders();
   if (tab === "security") {
     if (state.scraperEnabled) {
       refreshDouyinAuth();
       loadCloudSyncConfig();
     } else {
-      loadCloudEmailConfig();
       loadCloudSecurityConfig();
-      loadCloudReaders();
     }
     refreshApiTokenStatus();
   }
@@ -381,7 +435,7 @@ function renderWorks() {
           <div class="work-info">
             <div class="work-title">${pubBadge} ${escapeHtml(w.title)}</div>
             <div class="work-snippet">${escapeHtml(w.raw_desc || "")}</div>
-            <div class="work-sub">${escapeHtml(w.author_name || "未知作者")} · ${dateStr} · ${(w.raw_desc || "").trim().length} 字 · 💬 ${w.comment_count || 0} 条评论</div>
+            <div class="work-sub">${escapeHtml(w.author_name || "未知作者")} · ${dateStr} · ${(w.raw_desc || "").trim().length} 字 · ${w.comment_count || 0} 条评论</div>
           </div>
           <div class="row-actions">
             ${/^https?:\/\//i.test(w.source_url || "") ? `<a class="btn btn-outline btn-sm" href="${escapeHtml(w.source_url)}" target="_blank" rel="noopener noreferrer">原作品 ↗</a>` : ""}
@@ -531,7 +585,7 @@ function renderAdminCommentItem(c) {
   return `
     <div class="admin-cmt-item">
       <div class="admin-cmt-body">
-        <div class="admin-cmt-meta"><strong>${escapeHtml(c.user_nickname)}</strong>${tags}<span>👍 ${c.digg_count || 0}</span></div>
+        <div class="admin-cmt-meta"><strong>${escapeHtml(c.user_nickname)}</strong>${tags}<span>赞 ${c.digg_count || 0}</span></div>
         <div class="admin-cmt-text">${replyTo}${escapeHtml(c.text)}</div>
       </div>
       <button class="btn btn-danger btn-sm" data-cid="${escapeHtml(c.cid)}" onclick="deleteAdminComment(this.dataset.cid)">删除</button>
@@ -836,14 +890,14 @@ function renderModalChapters() {
       const checked = state.selectedChapterIds.has(ch.chapter_id) ? "checked" : "";
       const dateStr = ch.create_time ? new Date(ch.create_time * 1000).toLocaleDateString("zh-CN") : "";
       const descLen = (ch.raw_desc || "").trim().length;
-      const lenTag = descLen === 0 ? `<span class="admin-cmt-badge" style="background:#fdf3f2;color:#c0392b;">0 字</span>` : `<span>${descLen} 字</span>`;
+      const lenTag = descLen === 0 ? `<span class="admin-cmt-badge danger">0 字</span>` : `<span>${descLen} 字</span>`;
       return `
         <div class="admin-chap-row">
           <input type="checkbox" ${checked} onchange="toggleChapterSelect(${ch.chapter_id}, this.checked)" />
           <span class="admin-chap-num">${ch.chapter_order + 1}</span>
           <div class="admin-chap-info">
             <div class="admin-chap-title">${escapeHtml(ch.display_title || ch.title)}</div>
-            <div class="admin-chap-sub">${dateStr} · ${lenTag} · 💬 ${ch.comment_count || 0} 条评论</div>
+            <div class="admin-chap-sub">${dateStr} · ${lenTag} · ${ch.comment_count || 0} 条评论</div>
           </div>
           <div class="row-actions">
             <button class="btn btn-outline btn-sm" data-aid="${escapeHtml(ch.aweme_id)}" onclick="openCommentsModal(this.dataset.aid)">评论</button>
@@ -1065,8 +1119,7 @@ async function refreshDouyinAuth() {
   try {
     const data = await api("/api/auth/status");
     const badge = document.getElementById("douyinAuthBadge");
-    badge.textContent = data.logged_in ? "已登录（持久化目录有效）" : "未登录";
-    badge.style.color = data.logged_in ? "#1e7e34" : "#78716a";
+    setStatusPill(badge, data.logged_in ? "已登录" : "未登录", data.logged_in ? "ok" : "muted");
   } catch {}
 }
 
@@ -1130,8 +1183,7 @@ async function refreshApiTokenStatus() {
   try {
     const data = await api("/api/admin/token");
     const badge = document.getElementById("apiTokenBadge");
-    badge.textContent = data.configured ? "已启用" : "未配置";
-    badge.style.color = data.configured ? "#1e7e34" : "#78716a";
+    setStatusPill(badge, data.configured ? "已启用" : "未配置", data.configured ? "ok" : "muted");
   } catch {}
 }
 
@@ -1224,12 +1276,10 @@ function applyCloudSyncConfigUI(cfg) {
   }
   if (badge) {
     if (cfg?.configured) {
-      const lastStr = cfg.last_sync_at ? ` · 上次同步 ${cfg.last_sync_at.replace("T", " ")}` : "";
-      badge.textContent = `已配置${lastStr}`;
-      badge.style.color = "#1e7e34";
+      const lastStr = cfg.last_sync_at ? ` · ${cfg.last_sync_at.replace("T", " ")}` : "";
+      setStatusPill(badge, `已配置${lastStr}`, "ok");
     } else {
-      badge.textContent = "未配置";
-      badge.style.color = "#78716a";
+      setStatusPill(badge, "未配置", "muted");
     }
   }
   if (pushBar) {
@@ -1430,12 +1480,12 @@ function renderSmtpAccountsList() {
       const checked = a.enabled ? "checked" : "";
       const limitStr = a.daily_limit > 0 ? `${a.sent_today || 0}/${a.daily_limit}` : `${a.sent_today || 0}/不限`;
       const statusTag = !a.ready
-        ? `<span class="admin-cmt-badge" style="background:#fdf3f2;color:#c0392b;">配置未完整</span>`
+        ? `<span class="admin-cmt-badge danger">配置未完整</span>`
         : a.enabled
-          ? `<span class="admin-cmt-badge" style="background:#edf7ed;color:#1e7e34;">轮询中</span>`
+          ? `<span class="admin-cmt-badge ok">轮询中</span>`
           : `<span class="admin-cmt-badge">已停用</span>`;
       const errHtml = a.last_error
-        ? `<div class="work-sub" style="color:#c0392b;margin-top:2px;">最近错误：${escapeHtml(a.last_error)}</div>`
+        ? `<div class="work-sub" style="color:var(--danger);margin-top:2px;">最近错误：${escapeHtml(a.last_error)}</div>`
         : "";
       const senderStr = a.from_email || cfg.from_email || "未设发件邮箱";
       return `
@@ -1612,11 +1662,9 @@ function applyEmailConfigUI(cfg) {
         cfg.provider === "smtp"
           ? `SMTP 轮询 · ${cfg.smtp_enabled_count || 0}/${cfg.smtp_total_count || 0} 个启用`
           : cfg.provider;
-      badge.textContent = `已配置（${detail}）`;
-      badge.style.color = "#1e7e34";
+      setStatusPill(badge, `已配置（${detail}）`, "ok");
     } else {
-      badge.textContent = "未配置";
-      badge.style.color = "#78716a";
+      setStatusPill(badge, "未配置", "muted");
     }
   }
   renderSmtpAccountsList();
@@ -1738,14 +1786,11 @@ function applyCloudSecurityConfigUI(cfg) {
   if (badge) {
     const active = Boolean(cfg.turnstile_enabled && cfg.turnstile_sitekey && cfg.turnstile_secret_configured);
     if (active) {
-      badge.textContent = "已启用";
-      badge.style.color = "#1e7e34";
+      setStatusPill(badge, "已启用", "ok");
     } else if (!cfg.turnstile_enabled) {
-      badge.textContent = "已关闭";
-      badge.style.color = "#78716a";
+      setStatusPill(badge, "已关闭", "muted");
     } else {
-      badge.textContent = "未就绪（缺少 Secret 或 Sitekey）";
-      badge.style.color = "#c0392b";
+      setStatusPill(badge, "未就绪", "error");
     }
   }
 }

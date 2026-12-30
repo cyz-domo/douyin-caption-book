@@ -3,346 +3,567 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="color-scheme" content="light" />
   <meta name="theme-color" content="#b84a27" />
-  <title>后台管理 · 抖音简介书</title>
+  <title>管理后台 · 抖音简介书</title>
   <link rel="icon" type="image/svg+xml" href="/static/favicon.svg" />
   <link rel="manifest" href="/static/manifest.json" />
   <link rel="stylesheet" href="/static/style.css" />
 </head>
 <body class="theme-paper">
+  <!-- Inline SVG Icon Sprite -->
+  <svg class="svg-sprite" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
+    <symbol id="ic-book" viewBox="0 0 24 24">
+      <path d="M4 19.5v-15A2.5 2.5 0 0 1 6.5 2H20v20H6.5a2.5 2.5 0 0 1 0-5H20" />
+    </symbol>
+    <symbol id="ic-download" viewBox="0 0 24 24">
+      <path d="M12 3v12" />
+      <path d="m7 10 5 5 5-5" />
+      <path d="M4 20h16" />
+    </symbol>
+    <symbol id="ic-layers" viewBox="0 0 24 24">
+      <path d="m12 3 9 4.5-9 4.5-9-4.5Z" />
+      <path d="m3 12 9 4.5 9-4.5" />
+      <path d="m3 16.5 9 4.5 9-4.5" />
+    </symbol>
+    <symbol id="ic-file-text" viewBox="0 0 24 24">
+      <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8Z" />
+      <path d="M14 2v6h6M8 13h8M8 17h6" />
+    </symbol>
+    <symbol id="ic-mail" viewBox="0 0 24 24">
+      <rect x="3" y="5" width="18" height="14" rx="2" />
+      <path d="m3 7 9 6 9-6" />
+    </symbol>
+    <symbol id="ic-users" viewBox="0 0 24 24">
+      <path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2" />
+      <circle cx="9" cy="7" r="4" />
+      <path d="M22 21v-2a4 4 0 0 0-3-3.87" />
+      <path d="M16 3.13a4 4 0 0 1 0 7.75" />
+    </symbol>
+    <symbol id="ic-shield" viewBox="0 0 24 24">
+      <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10Z" />
+    </symbol>
+    <symbol id="ic-upload-cloud" viewBox="0 0 24 24">
+      <path d="M4 14.9A7 7 0 1 1 15.7 8h1.8a4.5 4.5 0 0 1 2.5 8.2" />
+      <path d="M12 12v9" />
+      <path d="m8 16 4-4 4 4" />
+    </symbol>
+    <symbol id="ic-external-link" viewBox="0 0 24 24">
+      <path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6" />
+      <path d="M15 3h6v6" />
+      <path d="M10 14 21 3" />
+    </symbol>
+    <symbol id="ic-log-out" viewBox="0 0 24 24">
+      <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4" />
+      <path d="m16 17 5-5-5-5" />
+      <path d="M21 12H9" />
+    </symbol>
+    <symbol id="ic-menu" viewBox="0 0 24 24">
+      <path d="M4 6h16M4 12h16M4 18h16" />
+    </symbol>
+    <symbol id="ic-x" viewBox="0 0 24 24">
+      <path d="M18 6 6 18M6 6l12 12" />
+    </symbol>
+    <symbol id="ic-plus" viewBox="0 0 24 24">
+      <path d="M12 5v14M5 12h14" />
+    </symbol>
+  </svg>
+
   <!-- 登录门禁 -->
   <div id="loginGate" class="login-gate">
     <div class="login-card">
-      <div class="login-brand">🔐 抖音简介书 · 管理后台</div>
-      <p class="muted">请输入管理员账号与密码</p>
-      <label class="field-label">用户名</label>
-      <input id="loginUsername" class="input" type="text" value="admin" autocomplete="username" />
-      <label class="field-label">密码</label>
-      <input id="loginPassword" class="input" type="password" placeholder="请输入管理员密码" autocomplete="current-password" />
-      <div id="adminLoginTurnstile" class="hidden" style="margin:12px 0;display:flex;justify-content:center;"></div>
-      <div id="loginError" class="status-banner error hidden"></div>
-      <button id="loginSubmitBtn" class="btn btn-primary btn-block" onclick="submitAdminLogin()">登录后台</button>
-      <div class="login-footer"><a href="/">← 返回前台阅读页</a></div>
+      <div class="login-brand-row">
+        <span class="brand-badge" aria-hidden="true">
+          <svg class="ic"><use href="#ic-book" /></svg>
+        </span>
+        <div>
+          <div class="login-brand">抖音简介书</div>
+          <div class="login-sub">管理后台</div>
+        </div>
+      </div>
+      <p class="muted" style="margin-bottom:18px;">请输入管理员账号与密码以进入后台。</p>
+      <form onsubmit="event.preventDefault(); submitAdminLogin();">
+        <label class="field-label" for="loginUsername">用户名</label>
+        <input id="loginUsername" class="input" type="text" value="admin" autocomplete="username" />
+        <label class="field-label" for="loginPassword">密码</label>
+        <input id="loginPassword" class="input" type="password" placeholder="请输入管理员密码" autocomplete="current-password" />
+        <div id="adminLoginTurnstile" class="hidden turnstile-box"></div>
+        <div id="loginError" class="status-banner error hidden"></div>
+        <button id="loginSubmitBtn" class="btn btn-primary btn-block" type="submit">登录后台</button>
+      </form>
+      <div class="login-footer"><a href="/">返回前台阅读</a></div>
     </div>
   </div>
 
   <!-- 后台主界面 -->
-  <div id="adminShell" class="hidden">
-    <header class="topbar">
-      <div class="topbar-inner">
-        <div class="brand">
-          <span class="brand-icon">⚙️</span>
+  <div id="adminShell" class="admin-layout hidden">
+    <!-- 移动端顶栏 -->
+    <header class="mobile-topbar">
+      <button id="sidebarOpenBtn" class="icon-btn" type="button" aria-label="打开菜单" aria-controls="adminSidebar" aria-expanded="false" onclick="openAdminSidebar()">
+        <svg class="ic"><use href="#ic-menu" /></svg>
+      </button>
+      <span id="mobilePageTitle" class="mobile-page-title">文章与合集</span>
+      <a href="/" class="btn btn-outline btn-sm mobile-front-link">前台</a>
+    </header>
+
+    <div id="sidebarBackdrop" class="sidebar-backdrop" onclick="closeAdminSidebar()"></div>
+
+    <!-- 左侧菜单栏 -->
+    <aside id="adminSidebar" class="admin-sidebar" aria-label="后台导航">
+      <div class="sidebar-brand">
+        <div class="brand-main">
+          <span class="brand-badge" aria-hidden="true">
+            <svg class="ic"><use href="#ic-book" /></svg>
+          </span>
+          <div class="brand-text">
+            <div class="brand-name">抖音简介书</div>
+            <div class="brand-sub">管理后台</div>
+          </div>
+        </div>
+        <button id="sidebarCloseBtn" class="icon-btn sidebar-close-btn" type="button" aria-label="关闭菜单" onclick="closeAdminSidebar()">
+          <svg class="ic ic-sm"><use href="#ic-x" /></svg>
+        </button>
+      </div>
+
+      <nav class="sidebar-nav" aria-label="主菜单">
+        <div class="nav-group">
+          <div class="nav-group-label">内容管理</div>
+          <button class="nav-btn active" type="button" data-tab="import" onclick="switchAdminTab('import')">
+            <svg class="ic ic-sm" aria-hidden="true"><use href="#ic-download" /></svg>
+            <span>导入与同步</span>
+          </button>
+          <button class="nav-btn" type="button" data-tab="works" onclick="switchAdminTab('works')">
+            <svg class="ic ic-sm" aria-hidden="true"><use href="#ic-layers" /></svg>
+            <span>素材库</span>
+          </button>
+          <button class="nav-btn" type="button" data-tab="articles" onclick="switchAdminTab('articles')">
+            <svg class="ic ic-sm" aria-hidden="true"><use href="#ic-file-text" /></svg>
+            <span>文章与合集</span>
+          </button>
+        </div>
+
+        <div id="navGroupCloud" class="nav-group hidden">
+          <div class="nav-group-label">用户与发信</div>
+          <button class="nav-btn" type="button" data-tab="email" onclick="switchAdminTab('email')">
+            <svg class="ic ic-sm" aria-hidden="true"><use href="#ic-mail" /></svg>
+            <span>发信与注册</span>
+          </button>
+          <button class="nav-btn" type="button" data-tab="readers" onclick="switchAdminTab('readers')">
+            <svg class="ic ic-sm" aria-hidden="true"><use href="#ic-users" /></svg>
+            <span>阅读账户</span>
+          </button>
+        </div>
+
+        <div class="nav-group">
+          <div class="nav-group-label">系统与安全</div>
+          <button class="nav-btn" type="button" data-tab="security" onclick="switchAdminTab('security')">
+            <svg class="ic ic-sm" aria-hidden="true"><use href="#ic-shield" /></svg>
+            <span>账号与安全</span>
+          </button>
+        </div>
+      </nav>
+
+      <div class="sidebar-footer">
+        <button id="topbarCloudPushBtn" class="btn btn-primary btn-sm sidebar-footer-btn hidden" type="button" onclick="triggerCloudPush(false)">
+          <svg class="ic ic-sm" aria-hidden="true"><use href="#ic-upload-cloud" /></svg>
+          <span>一键推送云端</span>
+        </button>
+        <a href="/" class="sidebar-link">
+          <svg class="ic ic-sm" aria-hidden="true"><use href="#ic-external-link" /></svg>
+          <span>打开前台阅读</span>
+        </a>
+        <button class="sidebar-link sidebar-link-muted" type="button" onclick="adminLogout()">
+          <svg class="ic ic-sm" aria-hidden="true"><use href="#ic-log-out" /></svg>
+          <span>退出登录</span>
+        </button>
+      </div>
+    </aside>
+
+    <!-- 右侧内容区 -->
+    <main id="adminMain" class="admin-main">
+      <!-- 导入与同步 -->
+      <section id="tab-import" class="tab-panel active">
+        <div class="page-head">
           <div>
-            <div class="brand-name">抖音简介书 · 管理后台</div>
-            <div class="brand-sub">数据采集 · 素材编辑 · 排版发布</div>
+            <h1>导入与同步</h1>
+            <p class="page-desc">采集抖音作品简介或将本地数据增量同步到云端站点</p>
           </div>
         </div>
 
-        <nav class="nav-tabs">
-          <button class="nav-btn active" data-tab="import" onclick="switchAdminTab('import')">导入采集</button>
-          <button class="nav-btn" data-tab="works" onclick="switchAdminTab('works')">素材库管理</button>
-          <button class="nav-btn" data-tab="articles" onclick="switchAdminTab('articles')">文章管理</button>
-          <button class="nav-btn" data-tab="security" onclick="switchAdminTab('security')">登录与安全</button>
-        </nav>
-
-        <div class="topbar-right">
-          <button id="topbarCloudPushBtn" class="btn btn-primary btn-sm hidden" onclick="triggerCloudPush(false)">一键推送云端</button>
-          <a href="/" class="btn btn-outline btn-sm">打开前台阅读</a>
-          <button class="btn btn-outline btn-sm" onclick="adminLogout()">退出后台</button>
-        </div>
-      </div>
-    </header>
-
-    <main class="container">
-      <!-- 导入采集 -->
-      <section id="tab-import" class="tab-panel active">
         <div id="cloudSyncGuide" class="panel-card hidden">
-          <h2>云端部署说明（本地采集 + 增量同步）</h2>
-          <p class="muted">当前站点运行在 Cloudflare Workers（D1 + R2），不支持在云端直接启动 Chromium 抓取抖音。请在本地电脑完成采集后，运行以下命令一键增量同步到本站点：</p>
-          <pre id="cloudSyncCmd" class="status-banner" style="white-space:pre-wrap;word-break:break-all;font-family:ui-monospace,Consolas,monospace;">python cli.py sync --server https://你的域名 --token 你的API_TOKEN</pre>
-          <p class="muted" style="margin-top:10px;">你可以在「登录与安全」中生成 / 重置 API Token；已同步的作品、合集、章节与评论都可以直接在本后台编辑管理。</p>
+          <h2>云端同步说明</h2>
+          <p class="muted">当前站点运行在 Cloudflare Workers，不支持在云端直接抓取抖音。请在本地完成采集后，通过命令行一键增量同步：</p>
+          <pre id="cloudSyncCmd" class="code-block">python cli.py sync --server https://你的域名 --token 你的API_TOKEN</pre>
+          <p class="muted" style="margin-top:12px;">前往「账号与安全」可生成或重置 API 令牌；已同步的素材、文章、合集与评论均可在本后台直接编辑管理。</p>
         </div>
-        <div id="localCloudPushBar" class="status-banner hidden" style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-bottom:14px;">
+
+        <div id="localCloudPushBar" class="sync-notice hidden">
           <span id="localCloudPushHint">采集完成后可一键增量推送到 Cloudflare Worker。</span>
-          <button class="btn btn-primary btn-sm" onclick="triggerCloudPush(false)">一键推送到云端</button>
+          <button class="btn btn-primary btn-sm" type="button" onclick="triggerCloudPush(false)">一键推送到云端</button>
         </div>
-        <div id="localImportGrid" class="import-grid">
+
+        <div id="localImportGrid" class="card-grid-2">
           <div class="panel-card">
             <h2>单作品链接导入</h2>
             <p class="muted">支持手机分享口令（<code>v.douyin.com</code>）或网页链接（<code>/note/...</code>、<code>/video/...</code>）</p>
             <textarea id="workInput" class="textarea" rows="4" placeholder="粘贴抖音分享文案或链接..."></textarea>
             <div class="options-row">
               <label class="checkbox-label"><input type="checkbox" id="optCleanTags" checked /> 清理末尾 #标签</label>
-              <label class="checkbox-label"><input type="checkbox" id="optAutoParagraph" checked /> 长段落智能分段</label>
+              <label class="checkbox-label"><input type="checkbox" id="optAutoParagraph" checked /> 智能分段</label>
               <label class="checkbox-label"><input type="checkbox" id="optIndent" /> 首行缩进</label>
               <label class="checkbox-label"><input type="checkbox" id="optFetchComments" /> 顺带采集评论</label>
             </div>
-            <button id="scrapeWorkBtn" class="btn btn-primary btn-block" onclick="scrapeSingleWork()">采集并发布文章</button>
+            <button id="scrapeWorkBtn" class="btn btn-primary btn-block" type="button" onclick="scrapeSingleWork()">采集并发布文章</button>
           </div>
 
           <div class="panel-card">
             <h2>作者主页批量采集</h2>
-            <p class="muted">输入作者主页链接或 <code>sec_user_id</code>（需在「登录与安全」配置抖音登录态）</p>
+            <p class="muted">输入作者主页链接或 <code>sec_user_id</code>（需在「账号与安全」配置抖音登录态）</p>
             <input id="authorInput" class="input" type="text" placeholder="https://www.douyin.com/user/MS4wLjABAAAA... 或 MS4wLjABAAAA..." />
-            <div class="options-row">
-              <label>最大采集条数：
-                <select id="authorMaxItems" class="select">
+            <div class="form-grid-2" style="margin-top:12px;">
+              <div>
+                <label class="field-label" for="authorMaxItems" style="margin-top:0;">最大采集条数</label>
+                <select id="authorMaxItems" class="select select-full">
                   <option value="10">10 条</option>
                   <option value="30" selected>30 条</option>
                   <option value="50">50 条</option>
                   <option value="100">100 条</option>
                 </select>
-              </label>
-              <label>简介过滤：
-                <select id="authorMinDescLen" class="select">
+              </div>
+              <div>
+                <label class="field-label" for="authorMinDescLen" style="margin-top:0;">简介过滤</label>
+                <select id="authorMinDescLen" class="select select-full">
                   <option value="1" selected>跳过无简介</option>
                   <option value="50">≥ 50 字</option>
                   <option value="100">≥ 100 字</option>
                   <option value="0">不过滤</option>
                 </select>
-              </label>
+              </div>
             </div>
-            <button id="scrapeAuthorBtn" class="btn btn-secondary btn-block" onclick="scrapeAuthorWorks()">批量采集到素材库</button>
+            <button id="scrapeAuthorBtn" class="btn btn-secondary btn-block" type="button" onclick="scrapeAuthorWorks()">批量采集到素材库</button>
           </div>
         </div>
         <div id="importStatus" class="status-banner hidden"></div>
       </section>
 
-      <!-- 素材库管理 -->
+      <!-- 素材库 -->
       <section id="tab-works" class="tab-panel">
-        <div class="section-head">
+        <div class="page-head">
           <div>
-            <h1>素材库管理</h1>
-            <p class="muted">支持编辑作品标题、作者与正文简介，或勾选多个作品合并为连载合集</p>
-          </div>
-          <div class="toolbar">
-            <input id="worksSearch" class="input search-input" type="search" placeholder="搜索素材..." oninput="renderWorks()" />
-            <select id="authorFilter" class="select" onchange="renderWorks()">
-              <option value="">全部作者</option>
-            </select>
-            <select id="publishFilter" class="select" onchange="renderWorks()">
-              <option value="all">全部状态</option>
-              <option value="unpublished">未发布</option>
-              <option value="published">已发布</option>
-            </select>
-            <select id="worksSort" class="select" onchange="renderWorks()">
-              <option value="time_asc">发布时间正序</option>
-              <option value="time_desc">发布时间倒序</option>
-            </select>
-            <button class="btn btn-outline btn-sm" onclick="toggleSelectAllWorks()">全选 / 取消</button>
-            <button id="batchCommentsBtn" class="btn btn-outline btn-sm" disabled onclick="batchScrapeSelectedComments()">批量采评论 (<span id="selectedCmtCount">0</span>)</button>
-            <button id="mergeBtn" class="btn btn-primary" disabled onclick="openMergeModal()">合并为合集 (<span id="selectedCount">0</span>)</button>
+            <h1>素材库</h1>
+            <p class="page-desc">编辑作品标题、作者与正文简介，或勾选多个作品合并为连载合集</p>
           </div>
         </div>
+
+        <div class="filter-bar">
+          <input id="worksSearch" class="input search-input" type="search" placeholder="搜索素材标题或正文..." oninput="renderWorks()" />
+          <select id="authorFilter" class="select" onchange="renderWorks()">
+            <option value="">全部作者</option>
+          </select>
+          <select id="publishFilter" class="select" onchange="renderWorks()">
+            <option value="all">全部状态</option>
+            <option value="unpublished">未发布</option>
+            <option value="published">已发布</option>
+          </select>
+          <select id="worksSort" class="select" onchange="renderWorks()">
+            <option value="time_asc">发布时间正序</option>
+            <option value="time_desc">发布时间倒序</option>
+          </select>
+          <button class="btn btn-outline btn-sm" type="button" onclick="toggleSelectAllWorks()">全选 / 取消</button>
+          <button id="batchCommentsBtn" class="btn btn-outline btn-sm" type="button" disabled onclick="batchScrapeSelectedComments()">批量采评论 (<span id="selectedCmtCount">0</span>)</button>
+          <button id="mergeBtn" class="btn btn-primary btn-sm" type="button" disabled onclick="openMergeModal()">合并为合集 (<span id="selectedCount">0</span>)</button>
+        </div>
+
         <div id="worksStatus" class="status-banner hidden" style="margin-bottom:14px;"></div>
-        <div id="worksList" class="works-list"></div>
+        <div id="worksList" class="item-list"></div>
       </section>
 
-      <!-- 文章管理 -->
+      <!-- 文章与合集 -->
       <section id="tab-articles" class="tab-panel">
-        <div class="section-head">
+        <div class="page-head">
           <div>
-            <h1>已发布文章管理</h1>
-            <p class="muted">支持批量删除文章，或点击「管理章节」批量移出/追加/排序/采评论</p>
-          </div>
-          <div class="toolbar">
-            <input id="articlesSearch" class="input search-input" type="search" placeholder="搜索文章标题或作者..." oninput="renderAdminArticles()" />
-            <button class="btn btn-outline btn-sm" onclick="toggleSelectAllArticles()">全选 / 取消</button>
-            <button id="batchDeleteArticlesBtn" class="btn btn-danger btn-sm" disabled onclick="batchDeleteSelectedArticles()">批量删除 (<span id="selectedArticlesCount">0</span>)</button>
+            <h1>文章与合集</h1>
+            <p class="page-desc">管理已发布到前台阅读页的文章与多章节合集</p>
           </div>
         </div>
-        <div id="adminArticlesList" class="works-list"></div>
+
+        <div class="filter-bar">
+          <input id="articlesSearch" class="input search-input" type="search" placeholder="搜索文章标题或作者..." oninput="renderAdminArticles()" />
+          <button class="btn btn-outline btn-sm" type="button" onclick="toggleSelectAllArticles()">全选 / 取消</button>
+          <button id="batchDeleteArticlesBtn" class="btn btn-danger btn-sm" type="button" disabled onclick="batchDeleteSelectedArticles()">批量删除 (<span id="selectedArticlesCount">0</span>)</button>
+        </div>
+
+        <div id="adminArticlesList" class="item-list"></div>
       </section>
 
-      <!-- 登录与安全 -->
-      <section id="tab-security" class="tab-panel">
-        <div class="import-grid">
-          <div id="douyinAuthCard" class="panel-card">
-            <h2>抖音登录态配置</h2>
-            <p class="muted">当前状态：<strong id="douyinAuthBadge">检测中...</strong></p>
-            <div class="options-row">
-              <button id="douyinLoginBtn" class="btn btn-primary" onclick="douyinQrLogin()">本地扫码登录抖音</button>
-              <button class="btn btn-outline" onclick="exportDouyinState()">导出登录态 (.json)</button>
-              <button class="btn btn-outline" onclick="douyinLogout()">清除抖音登录态</button>
+      <!-- 发信与注册（仅云端） -->
+      <section id="tab-email" class="tab-panel">
+        <div class="page-head">
+          <div>
+            <h1>发信与注册</h1>
+            <p class="page-desc">配置前台读者自注册开关与验证码发信通道</p>
+          </div>
+        </div>
+
+        <div id="cloudEmailConfigCard" class="panel-card hidden">
+          <div class="card-head-row">
+            <div>
+              <h2>验证码发信配置</h2>
+              <p class="muted" style="margin-bottom:0;">支持多通道 SMTP 轮询与失败自动切换（阿里云邮件推送、Brevo、QQ 邮箱等），也可使用 Brevo / Resend HTTP API。</p>
             </div>
-            <hr class="divider" />
-            <p class="muted"><strong>服务器部署导入：</strong>将本地导出的 <code>douyin_auth_state.json</code> 直接上传导入，或粘贴 <code>Cookie</code>：</p>
-            <div class="options-row">
-              <input id="authStateFile" type="file" accept=".json,application/json" />
-              <button id="importStateBtn" class="btn btn-secondary btn-sm" onclick="importDouyinStateFile()">导入登录态文件</button>
-            </div>
-            <textarea id="cookieInput" class="textarea" rows="3" style="margin-top:12px;" placeholder="或者粘贴包含 sessionid=... 的完整 Cookie 字符串"></textarea>
-            <button id="importCookieBtn" class="btn btn-outline btn-block" onclick="importDouyinCookie()">仅导入 Cookie 字符串</button>
-            <div id="douyinAuthStatus" class="status-banner hidden"></div>
+            <span id="emailConfigBadge" class="status-pill muted">未配置</span>
           </div>
 
+          <div class="options-row" style="margin-top:16px;">
+            <label class="checkbox-label"><input type="checkbox" id="emailRegEnabled" checked /> 开放前台读者自注册</label>
+          </div>
+
+          <label class="field-label" for="emailProvider">发信服务商</label>
+          <select id="emailProvider" class="select select-full" onchange="toggleEmailProviderFields()">
+            <option value="none">未启用（暂停发送验证码）</option>
+            <option value="smtp">多通道 SMTP 轮询（阿里云 / Brevo / QQ 等）</option>
+            <option value="brevo">Brevo HTTP API（300 封/天免费）</option>
+            <option value="resend">Resend HTTP API（3000 封/月免费）</option>
+            <option value="webhook">自定义 Webhook</option>
+          </select>
+          <p id="emailProviderHint" class="field-hint hidden"></p>
+
+          <div id="emailApiKeyGroup">
+            <label class="field-label" for="emailApiKey">API Key <span id="emailApiKeyHint" class="muted"></span></label>
+            <input id="emailApiKey" class="input" type="password" placeholder="粘贴服务商 API Key（留空保持已保存）" />
+          </div>
+
+          <div id="emailSmtpGroup" class="smtp-pool-box hidden">
+            <div class="smtp-pool-head">
+              <p id="smtpPoolSummary" class="muted" style="margin:0;font-size:0.86rem;">暂无 SMTP 通道</p>
+              <div class="btn-group">
+                <button type="button" class="btn btn-outline btn-sm" onclick="batchToggleSmtpAccounts(true)">全部启用</button>
+                <button type="button" class="btn btn-outline btn-sm" onclick="batchToggleSmtpAccounts(false)">全部停用</button>
+                <button type="button" class="btn btn-secondary btn-sm" onclick="openSmtpEditor(null)">
+                  <svg class="ic ic-xs" aria-hidden="true"><use href="#ic-plus" /></svg>
+                  <span>新增通道</span>
+                </button>
+              </div>
+            </div>
+
+            <div id="smtpAccountsList" class="item-list" style="margin-top:12px;"></div>
+
+            <div id="smtpAccountEditor" class="smtp-editor-box hidden">
+              <div class="smtp-pool-head" style="margin-bottom:10px;">
+                <strong id="smtpEditorTitle" style="font-size:0.94rem;">新增 SMTP 通道</strong>
+                <div class="btn-group">
+                  <button type="button" class="btn btn-outline btn-sm" onclick="applySmtpPreset('aliyun')">阿里云 (465 SSL)</button>
+                  <button type="button" class="btn btn-outline btn-sm" onclick="applySmtpPreset('brevo')">Brevo (587 STARTTLS)</button>
+                  <button type="button" class="btn btn-outline btn-sm" onclick="applySmtpPreset('qq')">QQ 邮箱 (465 SSL)</button>
+                </div>
+              </div>
+
+              <div class="options-row" style="margin:0 0 8px;">
+                <label class="checkbox-label"><input type="checkbox" id="smtpEditEnabled" checked /> 启用此通道参与轮询</label>
+              </div>
+
+              <div class="form-grid-2">
+                <div>
+                  <label class="field-label" for="smtpEditLabel">通道备注名</label>
+                  <input id="smtpEditLabel" class="input" type="text" placeholder="例如：阿里云 1 号 / Brevo 备用" />
+                </div>
+                <div>
+                  <label class="field-label" for="smtpEditDailyLimit">日额度上限（0 为不限）</label>
+                  <input id="smtpEditDailyLimit" class="input" type="number" min="0" max="100000" value="0" />
+                </div>
+              </div>
+
+              <label class="field-label" for="smtpEditHost">SMTP 服务器地址</label>
+              <input id="smtpEditHost" class="input" type="text" placeholder="smtpdm.aliyun.com 或 smtp-relay.brevo.com" />
+
+              <div class="form-grid-2">
+                <div>
+                  <label class="field-label" for="smtpEditPort">端口</label>
+                  <input id="smtpEditPort" class="input" type="number" min="1" max="65535" value="465" placeholder="465" />
+                </div>
+                <div>
+                  <label class="field-label" for="smtpEditSecurity">加密方式</label>
+                  <select id="smtpEditSecurity" class="select select-full" onchange="onSmtpSecurityChange()">
+                    <option value="tls">SSL/TLS（465 端口）</option>
+                    <option value="starttls">STARTTLS（587 端口）</option>
+                  </select>
+                </div>
+              </div>
+
+              <div class="form-grid-2">
+                <div>
+                  <label class="field-label" for="smtpEditUser">SMTP 登录用户名</label>
+                  <input id="smtpEditUser" class="input" type="text" placeholder="发信账号 / Login" autocomplete="off" />
+                </div>
+                <div>
+                  <label class="field-label" for="smtpEditPass">SMTP 密码 / 授权码 <span id="smtpEditPassHint" class="muted"></span></label>
+                  <input id="smtpEditPass" class="input" type="password" placeholder="编辑时留空保持已保存" autocomplete="new-password" />
+                </div>
+              </div>
+
+              <div class="form-grid-2">
+                <div>
+                  <label class="field-label" for="smtpEditFromEmail">通道发件邮箱（留空用默认）</label>
+                  <input id="smtpEditFromEmail" class="input" type="email" placeholder="noreply@你的域名" />
+                </div>
+                <div>
+                  <label class="field-label" for="smtpEditFromName">通道发件名称（可选）</label>
+                  <input id="smtpEditFromName" class="input" type="text" placeholder="留空用默认" />
+                </div>
+              </div>
+
+              <div class="btn-group" style="margin-top:14px;">
+                <button type="button" class="btn btn-primary btn-sm" onclick="saveSmtpEditorItem()">保存通道</button>
+                <button type="button" class="btn btn-outline btn-sm" onclick="closeSmtpEditor()">取消</button>
+              </div>
+            </div>
+
+            <p class="field-hint">按启用顺序轮询发信，单通道报错或今日额度用尽时自动切换下一个；仅支持 465 / 587 端口，不支持 25 端口。</p>
+          </div>
+
+          <div class="form-grid-2">
+            <div>
+              <label class="field-label" for="emailFromEmail">默认发件邮箱</label>
+              <input id="emailFromEmail" class="input" type="email" placeholder="noreply@你的域名" />
+            </div>
+            <div>
+              <label class="field-label" for="emailFromName">默认发件名称</label>
+              <input id="emailFromName" class="input" type="text" placeholder="抖音简介书" />
+            </div>
+          </div>
+
+          <div id="emailWebhookGroup" class="hidden">
+            <label class="field-label" for="emailWebhookUrl">Webhook 地址</label>
+            <input id="emailWebhookUrl" class="input" type="url" placeholder="https://..." />
+          </div>
+
+          <div class="btn-group" style="margin-top:16px;">
+            <button class="btn btn-primary btn-sm" type="button" onclick="saveEmailConfig()">保存发信配置</button>
+          </div>
+
+          <hr class="divider" />
+
+          <label class="field-label" for="emailTestRecipient" style="margin-top:0;">发送测试邮件</label>
+          <div class="inline-action-row">
+            <input id="emailTestRecipient" class="input" type="email" placeholder="输入测试收件邮箱，验证当前轮询通道或上方单通道测试" />
+            <button id="emailTestBtn" class="btn btn-outline btn-sm" type="button" onclick="sendTestEmailConfig()">发送测试邮件</button>
+          </div>
+          <div id="emailConfigStatus" class="status-banner hidden"></div>
+        </div>
+      </section>
+
+      <!-- 阅读账户（仅云端） -->
+      <section id="tab-readers" class="tab-panel">
+        <div class="page-head">
+          <div>
+            <h1>阅读账户</h1>
+            <p class="page-desc">已注册的读者账号仅用于跨设备保存阅读记录与进度，无任何后台权限</p>
+          </div>
+        </div>
+
+        <div id="cloudReadersCard" class="panel-card hidden">
+          <div id="cloudReadersList" class="item-list"></div>
+        </div>
+      </section>
+
+      <!-- 账号与安全 -->
+      <section id="tab-security" class="tab-panel">
+        <div class="page-head">
+          <div>
+            <h1>账号与安全</h1>
+            <p class="page-desc">管理管理员密码、API 令牌、人机验证及频率限制策略</p>
+          </div>
+        </div>
+
+        <div class="card-grid-2">
           <div class="panel-card">
-            <h2>后台管理员密码修改</h2>
-            <p class="muted">请务必使用强密码（至少 8 位），修改后其他设备会话将立即失效。</p>
-            <label class="field-label">原密码</label>
-            <input id="oldPwd" class="input" type="password" />
-            <label class="field-label">新密码（至少 8 位）</label>
-            <input id="newPwd" class="input" type="password" />
-            <button class="btn btn-primary btn-block" onclick="changeAdminPassword()">更新管理员密码</button>
+            <h2>管理员密码与令牌</h2>
+            <p class="muted">请使用至少 8 位的强密码，修改后其他设备的登录会话将立即失效。</p>
+            <label class="field-label" for="oldPwd">原密码</label>
+            <input id="oldPwd" class="input" type="password" autocomplete="current-password" />
+            <label class="field-label" for="newPwd">新密码（至少 8 位）</label>
+            <input id="newPwd" class="input" type="password" autocomplete="new-password" />
+            <button class="btn btn-primary btn-block" type="button" onclick="changeAdminPassword()">更新管理员密码</button>
             <hr class="divider" />
-            <h3>远程 AI / CLI API Token</h3>
-            <p class="muted">状态：<strong id="apiTokenBadge">未配置</strong>（供远程 AI 或 <code>dybook-cli --server ...</code> 免 SSH 调用）</p>
-            <div class="options-row">
-              <button class="btn btn-secondary btn-sm" onclick="generateApiToken()">生成 / 重置 Token</button>
-              <button class="btn btn-danger btn-sm" onclick="revokeApiToken()">吊销 Token</button>
+            <div class="card-head-row" style="margin-bottom:8px;">
+              <h3 style="margin:0;font-size:1rem;">远程 API 令牌</h3>
+              <span id="apiTokenBadge" class="status-pill muted">未配置</span>
+            </div>
+            <p class="muted" style="margin-bottom:12px;">供本地采集端或命令行脚本通过 <code>Bearer Token</code> 同步数据。</p>
+            <div class="btn-group">
+              <button class="btn btn-secondary btn-sm" type="button" onclick="generateApiToken()">生成 / 重置令牌</button>
+              <button class="btn btn-danger btn-sm" type="button" onclick="revokeApiToken()">吊销令牌</button>
             </div>
             <div id="apiTokenDisplay" class="status-banner success hidden" style="word-break:break-all;"></div>
             <div id="secStatus" class="status-banner hidden"></div>
           </div>
 
-          <!-- 本地模式：Cloudflare Worker 一键推送同步配置 -->
-          <div id="localCloudSyncCard" class="panel-card hidden">
-            <h2>云端推送同步（CF Worker）</h2>
-            <p class="muted">配置你的 Cloudflare Worker 网站地址与后台生成的 API Token 后，即可在网页后台一键把本地采集的文章、合集、评论与 WebP 封面增量推送到云端。</p>
-            <p class="muted">当前状态：<strong id="cloudSyncBadge">未配置</strong></p>
-            <label class="field-label" for="cloudServerUrl">CF Worker 网站地址</label>
-            <input id="cloudServerUrl" class="input" type="url" placeholder="https://你的域名 或 https://xxx.workers.dev" />
-            <label class="field-label" for="cloudApiToken">API Token <span id="cloudTokenSavedHint" class="muted"></span></label>
-            <input id="cloudApiToken" class="input" type="password" placeholder="粘贴云端后台「登录与安全」生成的 dybook_... Token（留空保持已保存）" />
-            <div class="options-row" style="margin-top:12px;">
-              <button class="btn btn-secondary btn-sm" onclick="saveCloudSyncConfig()">保存配置</button>
-              <button class="btn btn-outline btn-sm" onclick="testCloudSyncConfig()">测试连接</button>
-              <button id="cloudPushBtn" class="btn btn-primary btn-sm" onclick="triggerCloudPush(false)">一键增量推送</button>
-              <button id="cloudForcePushBtn" class="btn btn-outline btn-sm" onclick="triggerCloudPush(true)">强制全量推送</button>
-            </div>
-            <div id="cloudSyncStatus" class="status-banner hidden"></div>
-          </div>
-
-          <!-- 云端模式：读者自注册与邮箱验证发信配置 -->
-          <div id="cloudEmailConfigCard" class="panel-card hidden">
-            <h2>读者自注册与邮箱验证</h2>
-            <p class="muted">CF 免费版原生 Email Sending 仅支持已验证收件人；推荐使用 <strong>Brevo</strong>（免费 <strong>300 封/天</strong>，支持 HTTP API 与 SMTP 中继）或 <strong>Resend</strong>（3000 封/月免费）向任意读者发送验证码。</p>
-            <p class="muted">发信状态：<strong id="emailConfigBadge">未配置</strong></p>
-            <div class="options-row">
-              <label class="checkbox-label"><input type="checkbox" id="emailRegEnabled" checked /> 开放前台读者自注册</label>
-            </div>
-            <label class="field-label" for="emailProvider">发信服务商</label>
-            <select id="emailProvider" class="select" style="width:100%;" onchange="toggleEmailProviderFields()">
-              <option value="none">未启用（暂停发送验证码）</option>
-              <option value="brevo">Brevo HTTP API（推荐 · 300 封/天免费）</option>
-              <option value="smtp">多通道 SMTP 轮询（阿里云 / Brevo / QQ / 163 等）</option>
-              <option value="resend">Resend API（3000 封/月免费）</option>
-              <option value="webhook">自定义 Webhook</option>
-            </select>
-            <p id="emailProviderHint" class="muted hidden" style="margin:6px 0 0;font-size:0.82rem;"></p>
-            <div id="emailApiKeyGroup">
-              <label class="field-label" for="emailApiKey">API Key <span id="emailApiKeyHint" class="muted"></span></label>
-              <input id="emailApiKey" class="input" type="password" placeholder="粘贴服务商 API Key（留空保持已保存）" />
-            </div>
-            <div id="emailSmtpGroup" class="hidden" style="margin-top:10px;padding:12px;border:1px solid var(--line,#e6dfd5);border-radius:10px;background:rgba(0,0,0,0.015);">
-              <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;">
-                <p id="smtpPoolSummary" class="muted" style="margin:0;font-size:0.84rem;">暂无 SMTP 通道</p>
-                <div class="options-row" style="margin:0;gap:6px;">
-                  <button type="button" class="btn btn-outline btn-sm" onclick="batchToggleSmtpAccounts(true)">全部启用</button>
-                  <button type="button" class="btn btn-outline btn-sm" onclick="batchToggleSmtpAccounts(false)">全部停用</button>
-                  <button type="button" class="btn btn-secondary btn-sm" onclick="openSmtpEditor(null)">+ 新增 SMTP 通道</button>
-                </div>
-              </div>
-              <div id="smtpAccountsList" class="works-list" style="margin-top:10px;gap:8px;"></div>
-              <div id="smtpAccountEditor" class="hidden" style="margin-top:12px;padding:12px;border:1px dashed var(--line,#d8cfc3);border-radius:10px;background:var(--surface,#fff);">
-                <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-bottom:8px;">
-                  <strong id="smtpEditorTitle" style="font-size:0.9rem;">新增 SMTP 通道</strong>
-                  <div class="options-row" style="margin:0;gap:6px;">
-                    <button type="button" class="btn btn-outline btn-sm" onclick="applySmtpPreset('aliyun')">阿里云 (465 SSL)</button>
-                    <button type="button" class="btn btn-outline btn-sm" onclick="applySmtpPreset('brevo')">Brevo (587 STARTTLS)</button>
-                    <button type="button" class="btn btn-outline btn-sm" onclick="applySmtpPreset('qq')">QQ 邮箱 (465 SSL)</button>
-                  </div>
-                </div>
-                <div class="options-row" style="margin-bottom:6px;">
-                  <label class="checkbox-label"><input type="checkbox" id="smtpEditEnabled" checked /> 启用此通道参与轮询</label>
-                </div>
-                <div class="options-row" style="gap:10px;align-items:flex-end;">
-                  <div style="flex:2;min-width:160px;">
-                    <label class="field-label" for="smtpEditLabel">通道备注名</label>
-                    <input id="smtpEditLabel" class="input" type="text" placeholder="例如：阿里云 1 号 / Brevo 备用" />
-                  </div>
-                  <div style="flex:1;min-width:130px;">
-                    <label class="field-label" for="smtpEditDailyLimit">日额度上限 (0=不限)</label>
-                    <input id="smtpEditDailyLimit" class="input" type="number" min="0" max="100000" value="0" />
-                  </div>
-                </div>
-                <label class="field-label" for="smtpEditHost">SMTP 服务器地址</label>
-                <input id="smtpEditHost" class="input" type="text" placeholder="smtpdm.aliyun.com 或 smtp-relay.brevo.com" />
-                <div class="options-row" style="gap:10px;align-items:flex-end;">
-                  <div style="flex:1;min-width:110px;">
-                    <label class="field-label" for="smtpEditPort">端口</label>
-                    <input id="smtpEditPort" class="input" type="number" min="1" max="65535" value="465" placeholder="465" />
-                  </div>
-                  <div style="flex:2;min-width:180px;">
-                    <label class="field-label" for="smtpEditSecurity">加密方式</label>
-                    <select id="smtpEditSecurity" class="select" style="width:100%;" onchange="onSmtpSecurityChange()">
-                      <option value="tls">SSL/TLS 隐式加密（465 端口）</option>
-                      <option value="starttls">STARTTLS（587 端口）</option>
-                    </select>
-                  </div>
-                </div>
-                <label class="field-label" for="smtpEditUser">SMTP 登录用户名</label>
-                <input id="smtpEditUser" class="input" type="text" placeholder="发信账号 / Login" autocomplete="off" />
-                <label class="field-label" for="smtpEditPass">SMTP 密码 / 密钥 / 授权码 <span id="smtpEditPassHint" class="muted"></span></label>
-                <input id="smtpEditPass" class="input" type="password" placeholder="粘贴 SMTP 密码或密钥（编辑时留空保持已保存）" autocomplete="new-password" />
-                <div class="options-row" style="gap:10px;align-items:flex-end;">
-                  <div style="flex:1;min-width:170px;">
-                    <label class="field-label" for="smtpEditFromEmail">发件人邮箱（留空用下方默认）</label>
-                    <input id="smtpEditFromEmail" class="input" type="email" placeholder="noreply@你的域名" />
-                  </div>
-                  <div style="flex:1;min-width:140px;">
-                    <label class="field-label" for="smtpEditFromName">发件人名称（可选）</label>
-                    <input id="smtpEditFromName" class="input" type="text" placeholder="留空用下方默认" />
-                  </div>
-                </div>
-                <div class="options-row" style="margin-top:10px;">
-                  <button type="button" class="btn btn-primary btn-sm" onclick="saveSmtpEditorItem()">保存通道</button>
-                  <button type="button" class="btn btn-outline btn-sm" onclick="closeSmtpEditor()">取消</button>
-                </div>
-              </div>
-              <p class="muted" style="margin:8px 0 0;font-size:0.8rem;">说明：按启用顺序轮询发信，某通道报错或今日达上限时自动切换下一个；CF Workers 支持 465 (SSL/TLS) / 587 (STARTTLS)，不支持 25 端口。</p>
-            </div>
-            <label class="field-label" for="emailFromEmail">发件人邮箱</label>
-            <input id="emailFromEmail" class="input" type="email" placeholder="noreply@你的域名" />
-            <label class="field-label" for="emailFromName">发件人名称</label>
-            <input id="emailFromName" class="input" type="text" placeholder="抖音简介书" />
-            <div id="emailWebhookGroup" class="hidden">
-              <label class="field-label" for="emailWebhookUrl">Webhook URL</label>
-              <input id="emailWebhookUrl" class="input" type="url" placeholder="https://..." />
-            </div>
-            <div class="options-row" style="margin-top:12px;">
-              <button class="btn btn-primary btn-sm" onclick="saveEmailConfig()">保存发信配置</button>
-            </div>
-            <hr class="divider" />
-            <div class="options-row">
-              <input id="emailTestRecipient" class="input" type="email" style="flex:1;min-width:180px;" placeholder="输入你的邮箱发送测试邮件" />
-              <button id="emailTestBtn" class="btn btn-outline btn-sm" onclick="sendTestEmailConfig()">发送测试邮件</button>
-            </div>
-            <div id="emailConfigStatus" class="status-banner hidden"></div>
-          </div>
-
-          <!-- 云端模式：登录与发信安全策略 -->
+          <!-- 云端模式：人机验证与频率限制 -->
           <div id="cloudSecurityCard" class="panel-card hidden">
-            <h2>人机验证与防刷策略</h2>
-            <p class="muted">Turnstile 状态：<strong id="secTurnstileBadge">检测中...</strong></p>
-            <div class="options-row">
-              <label class="checkbox-label"><input type="checkbox" id="secTurnstileEnabled" checked /> 开启 Cloudflare Turnstile 人机验证（管理员登录、读者登录、发送验证码）</label>
+            <div class="card-head-row">
+              <div>
+                <h2>人机验证与频率限制</h2>
+                <p class="muted" style="margin-bottom:0;">保护管理员登录、读者登录与验证码发送接口免受爆破与刷量。</p>
+              </div>
+              <span id="secTurnstileBadge" class="status-pill muted">检测中</span>
+            </div>
+            <div class="options-row" style="margin-top:16px;">
+              <label class="checkbox-label"><input type="checkbox" id="secTurnstileEnabled" checked /> 启用 Cloudflare Turnstile 人机验证</label>
             </div>
             <label class="field-label" for="secEmailDailyPerEmail">单邮箱每日验证码上限</label>
             <input id="secEmailDailyPerEmail" class="input" type="number" min="1" max="50" value="5" />
-            <label class="field-label" for="secEmailDailyGlobal">全站每日验证码总上限（防刷熔断；多 SMTP 通道轮询时可按总免费额度调高，最高 5000）</label>
+            <label class="field-label" for="secEmailDailyGlobal">全站每日验证码总上限（最高 5000）</label>
             <input id="secEmailDailyGlobal" class="input" type="number" min="1" max="5000" value="80" />
-            <div class="options-row" style="margin-top:12px;">
-              <button class="btn btn-primary btn-sm" onclick="saveCloudSecurityConfig()">保存安全策略</button>
-            </div>
+            <p class="field-hint">多通道 SMTP 轮询时，可按各通道日免费额度之和留出安全余量进行设置。</p>
+            <button class="btn btn-primary btn-block" type="button" onclick="saveCloudSecurityConfig()">保存安全策略</button>
             <div id="cloudSecStatus" class="status-banner hidden"></div>
           </div>
 
-          <!-- 云端模式：已注册阅读账户列表 -->
-          <div id="cloudReadersCard" class="panel-card hidden">
-            <h2>已注册阅读账户</h2>
-            <p class="muted">这些账户仅用于保存个人阅读记录与进度，无任何后台管理权限。</p>
-            <div id="cloudReadersList" class="works-list" style="margin-top:10px;"></div>
+          <!-- 本地模式：抖音登录态 -->
+          <div id="douyinAuthCard" class="panel-card">
+            <div class="card-head-row">
+              <div>
+                <h2>抖音登录态</h2>
+                <p class="muted" style="margin-bottom:0;">用于本地采集作者主页作品与评论。</p>
+              </div>
+              <span id="douyinAuthBadge" class="status-pill muted">检测中</span>
+            </div>
+            <div class="btn-group" style="margin-top:14px;">
+              <button id="douyinLoginBtn" class="btn btn-primary btn-sm" type="button" onclick="douyinQrLogin()">扫码登录抖音</button>
+              <button class="btn btn-outline btn-sm" type="button" onclick="exportDouyinState()">导出登录态</button>
+              <button class="btn btn-outline btn-sm" type="button" onclick="douyinLogout()">清除登录态</button>
+            </div>
+            <hr class="divider" />
+            <p class="muted" style="margin-bottom:8px;">导入导出的 <code>douyin_auth_state.json</code> 文件或粘贴 <code>Cookie</code>：</p>
+            <div class="inline-action-row" style="margin-bottom:10px;">
+              <input id="authStateFile" type="file" accept=".json,application/json" style="flex:1;min-width:0;" />
+              <button id="importStateBtn" class="btn btn-secondary btn-sm" type="button" onclick="importDouyinStateFile()">导入文件</button>
+            </div>
+            <textarea id="cookieInput" class="textarea" rows="3" placeholder="或者粘贴包含 sessionid=... 的完整 Cookie 字符串"></textarea>
+            <button id="importCookieBtn" class="btn btn-outline btn-block" type="button" onclick="importDouyinCookie()">导入 Cookie 字符串</button>
+            <div id="douyinAuthStatus" class="status-banner hidden"></div>
+          </div>
+
+          <!-- 本地模式：Cloudflare Worker 一键推送同步 -->
+          <div id="localCloudSyncCard" class="panel-card hidden">
+            <div class="card-head-row">
+              <div>
+                <h2>云端推送同步</h2>
+                <p class="muted" style="margin-bottom:0;">绑定云端站点地址与 API 令牌后，可一键增量推送本地数据。</p>
+              </div>
+              <span id="cloudSyncBadge" class="status-pill muted">未配置</span>
+            </div>
+            <label class="field-label" for="cloudServerUrl">云端站点地址</label>
+            <input id="cloudServerUrl" class="input" type="url" placeholder="https://dybook.你的域名 或 https://xxx.workers.dev" />
+            <label class="field-label" for="cloudApiToken">API 令牌 <span id="cloudTokenSavedHint" class="muted"></span></label>
+            <input id="cloudApiToken" class="input" type="password" placeholder="粘贴云端后台生成的 dybook_... 令牌（留空保持已保存）" />
+            <div class="btn-group" style="margin-top:14px;">
+              <button class="btn btn-secondary btn-sm" type="button" onclick="saveCloudSyncConfig()">保存配置</button>
+              <button class="btn btn-outline btn-sm" type="button" onclick="testCloudSyncConfig()">测试连接</button>
+              <button id="cloudPushBtn" class="btn btn-primary btn-sm" type="button" onclick="triggerCloudPush(false)">增量推送</button>
+              <button id="cloudForcePushBtn" class="btn btn-outline btn-sm" type="button" onclick="triggerCloudPush(true)">全量推送</button>
+            </div>
+            <div id="cloudSyncStatus" class="status-banner hidden"></div>
           </div>
         </div>
       </section>
@@ -350,72 +571,88 @@
   </div>
 
   <!-- 编辑素材弹窗 -->
-  <div id="editWorkModal" class="modal hidden">
+  <div id="editWorkModal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="editWorkTitleHead">
     <div class="modal-card">
-      <h3>编辑素材内容</h3>
-      <label class="field-label">标题</label>
+      <div class="modal-head">
+        <h3 id="editWorkTitleHead">编辑素材内容</h3>
+        <button class="icon-btn" type="button" aria-label="关闭" onclick="closeEditWorkModal()">
+          <svg class="ic ic-sm"><use href="#ic-x" /></svg>
+        </button>
+      </div>
+      <label class="field-label" for="editWorkTitle">标题</label>
       <input id="editWorkTitle" class="input" type="text" />
-      <label class="field-label">作者</label>
+      <label class="field-label" for="editWorkAuthor">作者</label>
       <input id="editWorkAuthor" class="input" type="text" />
-      <label class="field-label">正文简介原文</label>
+      <label class="field-label" for="editWorkDesc">正文简介原文</label>
       <textarea id="editWorkDesc" class="textarea" rows="10"></textarea>
       <div class="modal-actions">
-        <button class="btn btn-outline" onclick="closeEditWorkModal()">取消</button>
-        <button class="btn btn-primary" onclick="saveEditWork()">保存修改</button>
+        <button class="btn btn-outline" type="button" onclick="closeEditWorkModal()">取消</button>
+        <button class="btn btn-primary" type="button" onclick="saveEditWork()">保存修改</button>
       </div>
     </div>
   </div>
 
   <!-- 评论管理弹窗 -->
-  <div id="commentsModal" class="modal hidden">
+  <div id="commentsModal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="commentsModalHead">
     <div class="modal-card modal-card-lg">
-      <h3>作品评论管理</h3>
+      <div class="modal-head">
+        <h3 id="commentsModalHead">评论管理</h3>
+        <button class="icon-btn" type="button" aria-label="关闭" onclick="closeCommentsModal()">
+          <svg class="ic ic-sm"><use href="#ic-x" /></svg>
+        </button>
+      </div>
       <p id="commentsModalSubtitle" class="muted"></p>
-      <div id="commentsScrapeRow" class="options-row">
+      <div id="commentsScrapeRow" class="inline-action-row" style="margin-top:10px;">
+        <label class="inline-field">最大采集条数：
           <select id="scrapeCommentsMax" class="select">
             <option value="20">20 条</option>
             <option value="30" selected>30 条</option>
             <option value="50">50 条</option>
           </select>
         </label>
-        <button id="scrapeCommentsBtn" class="btn btn-primary btn-sm" onclick="scrapeWorkCommentsNow()">采集 / 刷新评论</button>
+        <button id="scrapeCommentsBtn" class="btn btn-primary btn-sm" type="button" onclick="scrapeWorkCommentsNow()">采集 / 刷新评论</button>
       </div>
       <div id="commentsModalStatus" class="status-banner hidden"></div>
       <div id="adminCommentsList" class="admin-cmt-list"></div>
       <div class="modal-actions">
-        <button class="btn btn-outline" onclick="closeCommentsModal()">关闭</button>
+        <button class="btn btn-outline" type="button" onclick="closeCommentsModal()">关闭</button>
       </div>
     </div>
   </div>
 
   <!-- 合集章节批量管理弹窗 -->
-  <div id="manageChaptersModal" class="modal hidden">
+  <div id="manageChaptersModal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="manageChaptersHead">
     <div class="modal-card modal-card-xl">
-      <h3>管理合集 / 章节</h3>
+      <div class="modal-head">
+        <h3 id="manageChaptersHead">管理合集与章节</h3>
+        <button class="icon-btn" type="button" aria-label="关闭" onclick="closeManageChaptersModal()">
+          <svg class="ic ic-sm"><use href="#ic-x" /></svg>
+        </button>
+      </div>
       <div class="inline-meta-row">
         <input id="editArtTitle" class="input" type="text" placeholder="文章 / 合集标题" />
-        <input id="editArtSubtitle" class="input" type="text" style="max-width:200px;" placeholder="副标题" />
-        <button class="btn btn-secondary btn-sm" onclick="saveArticleMeta()">保存标题</button>
+        <input id="editArtSubtitle" class="input" type="text" style="max-width:220px;" placeholder="副标题" />
+        <button class="btn btn-secondary btn-sm" type="button" onclick="saveArticleMeta()">保存标题</button>
       </div>
-      <div class="toolbar" style="margin-top:12px;">
+      <div class="filter-bar" style="margin-top:12px;">
         <input id="modalChapSearch" class="input search-input" type="search" placeholder="筛选章节标题..." oninput="renderModalChapters()" />
-        <button class="btn btn-outline btn-sm" onclick="toggleSelectAllChapters()">全选 / 取消</button>
-        <button class="btn btn-outline btn-sm" onclick="selectShortChapters(200)">选短章 (&lt;200字)</button>
-        <button class="btn btn-outline btn-sm" onclick="sortModalChapters('time_asc')">时间正序</button>
-        <button class="btn btn-outline btn-sm" onclick="sortModalChapters('time_desc')">时间倒序</button>
-        <button id="batchChapCommentsBtn" class="btn btn-outline btn-sm" disabled onclick="batchScrapeChapterComments()">批量采评论</button>
-        <button id="batchRemoveChapBtn" class="btn btn-danger btn-sm" disabled onclick="batchRemoveSelectedChapters()">移出选中 (<span id="selectedChapCount">0</span>)</button>
-        <button class="btn btn-primary btn-sm" onclick="toggleAddWorksPanel()">+ 追加素材</button>
+        <button class="btn btn-outline btn-sm" type="button" onclick="toggleSelectAllChapters()">全选 / 取消</button>
+        <button class="btn btn-outline btn-sm" type="button" onclick="selectShortChapters(200)">选短章 (&lt;200字)</button>
+        <button class="btn btn-outline btn-sm" type="button" onclick="sortModalChapters('time_asc')">时间正序</button>
+        <button class="btn btn-outline btn-sm" type="button" onclick="sortModalChapters('time_desc')">时间倒序</button>
+        <button id="batchChapCommentsBtn" class="btn btn-outline btn-sm" type="button" disabled onclick="batchScrapeChapterComments()">批量采评论</button>
+        <button id="batchRemoveChapBtn" class="btn btn-danger btn-sm" type="button" disabled onclick="batchRemoveSelectedChapters()">移出选中 (<span id="selectedChapCount">0</span>)</button>
+        <button class="btn btn-primary btn-sm" type="button" onclick="toggleAddWorksPanel()">+ 追加素材</button>
       </div>
 
       <div id="addWorksPanel" class="add-works-panel hidden">
-        <div class="toolbar" style="margin-bottom:8px;">
+        <div class="filter-bar" style="margin-bottom:8px;">
           <select id="addWorksAuthorFilter" class="select" onchange="renderAddWorksList()">
             <option value="">全部作者</option>
           </select>
           <input id="addWorksSearch" class="input search-input" type="search" placeholder="搜索待追加素材..." oninput="renderAddWorksList()" />
-          <button class="btn btn-outline btn-sm" onclick="toggleSelectAllAddWorks()">全选可追加</button>
-          <button id="confirmAddWorksBtn" class="btn btn-primary btn-sm" disabled onclick="confirmAddWorksToArticle()">确认追加 (<span id="selectedAddWorksCount">0</span>)</button>
+          <button class="btn btn-outline btn-sm" type="button" onclick="toggleSelectAllAddWorks()">全选可追加</button>
+          <button id="confirmAddWorksBtn" class="btn btn-primary btn-sm" type="button" disabled onclick="confirmAddWorksToArticle()">确认追加 (<span id="selectedAddWorksCount">0</span>)</button>
         </div>
         <div id="addWorksList" class="admin-chap-list" style="max-height:220px;"></div>
       </div>
@@ -423,18 +660,23 @@
       <div id="chaptersModalStatus" class="status-banner hidden"></div>
       <div id="modalChaptersList" class="admin-chap-list"></div>
       <div class="modal-actions">
-        <button class="btn btn-outline" onclick="closeManageChaptersModal()">关闭</button>
+        <button class="btn btn-outline" type="button" onclick="closeManageChaptersModal()">关闭</button>
       </div>
     </div>
   </div>
 
   <!-- 合并合集弹窗 -->
-  <div id="mergeModal" class="modal hidden">
+  <div id="mergeModal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="mergeModalHead">
     <div class="modal-card">
-      <h3>合并为多章节文章 / 合集</h3>
-      <label class="field-label">合集标题</label>
+      <div class="modal-head">
+        <h3 id="mergeModalHead">合并为合集</h3>
+        <button class="icon-btn" type="button" aria-label="关闭" onclick="closeMergeModal()">
+          <svg class="ic ic-sm"><use href="#ic-x" /></svg>
+        </button>
+      </div>
+      <label class="field-label" for="mergeTitle">合集标题</label>
       <input id="mergeTitle" class="input" type="text" />
-      <label class="field-label">副标题 / 导语（可选）</label>
+      <label class="field-label" for="mergeSubtitle">副标题 / 导语（可选）</label>
       <input id="mergeSubtitle" class="input" type="text" />
       <div class="options-row">
         <label class="checkbox-label"><input type="checkbox" id="mergeCleanTags" checked /> 清理末尾 #标签</label>
@@ -444,8 +686,8 @@
       <div class="field-label">章节顺序</div>
       <div id="mergeOrderList" class="merge-order-list"></div>
       <div class="modal-actions">
-        <button class="btn btn-outline" onclick="closeMergeModal()">取消</button>
-        <button class="btn btn-primary" onclick="confirmMergeArticle()">生成并发布</button>
+        <button class="btn btn-outline" type="button" onclick="closeMergeModal()">取消</button>
+        <button class="btn btn-primary" type="button" onclick="confirmMergeArticle()">生成并发布</button>
       </div>
     </div>
   </div>
